@@ -45,7 +45,7 @@ export function cleanPitch(raw: unknown): Partial<Pitch> {
   if (!raw || typeof raw !== "object") return out;
   for (const k of PITCH_KEYS) {
     const v = (raw as Record<string, unknown>)[k];
-    if (typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, k === "rules" ? 2000 : 600);
+    if (typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, k === "rules" ? 8000 : 600);
   }
   return out;
 }
