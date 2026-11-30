@@ -41,11 +41,18 @@ const FIELDS: Record<string, string> = {
 const RESULT_KEYS: Record<string, string> = {
   call_result: "the driver's decision in this call, one of: interested, not_interested, call_later, unclear",
   decline_reason: "if not_interested: why, short, in the driver's words",
-  unanswered: "screening questions (experience, past companies, OTR or local, pay expectation, location, SAP, accidents, home time, miles, start date) the driver did not answer or answered unclearly, including ones never reached because the call ended; short names, comma separated",
+  unanswered: "only these screening questions (experience, past companies, OTR or local, pay expectation, location, SAP, accidents, home time, miles, start date) the driver did not answer or answered unclearly, including ones never reached because the call ended; short names, comma separated. Never list CDL class, endorsements, restrictions, medical card, equipment or trailer: those are never asked",
   call_summary: "notes for the recruiter in English: one or two sentences on how the call went, then 3 to 6 short lines each starting with '• ' recapping what the driver said (experience, past companies, location, home time, miles, start, concerns, decision). Say 'unclear' where the driver's answer was unclear. Under 700 characters",
 };
 
 /** What the transcript reader concluded about one call, kept on CallAttempt.metrics.callNotes for the Telegram card. */
+// Crystal never asks these (Remzi 2026-11-06), so they never belong in "Not answered".
+const NEVER_ASKED = /cdl|class|endorse|restrict|med|equipment|trailer|manual|automatic|english/i;
+export function cleanUnanswered(s: string): string | undefined {
+  const kept = s.split(/[,;\n]+/).map((x) => x.trim()).filter((x) => x && !NEVER_ASKED.test(x));
+  return kept.length ? kept.join(", ") : undefined;
+}
+
 export type CallNotes = { result?: string; reason?: string; unanswered?: string };
 
 type Turn = { speaker: string; text: string };
@@ -119,7 +126,7 @@ export async function fillScreeningFromTranscript(attemptId: string): Promise<st
   const notes: CallNotes = {
     result: result || undefined,
     reason: answers.decline_reason ? redactText(answers.decline_reason) : undefined,
-    unanswered: answers.unanswered ? redactText(answers.unanswered) : undefined,
+    unanswered: answers.unanswered ? cleanUnanswered(redactText(answers.unanswered)) : undefined,
   };
   await db.callAttempt.update({ where: { id: a.id }, data: {
     metrics: { ...((a.metrics as Record<string, unknown> | null) ?? {}), callNotes: notes } as Prisma.InputJsonValue,

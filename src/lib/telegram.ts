@@ -15,7 +15,7 @@ import { leadSheetTab } from "./recruiter-tab";
 import { officeClock } from "./office-hours";
 import { formatLocal } from "./timezone";
 import { log } from "./redact";
-import type { CallNotes } from "./transcript-extract";
+import { cleanUnanswered, type CallNotes } from "./transcript-extract";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -146,7 +146,8 @@ function notesLines(a: { outcome: string | null; summary: string | null; metrics
   else if (a.outcome === "INTERESTED" || n.result === "interested") out.push("🟢 Interested");
   else if (a.outcome === "CALLBACK" || n.result === "call_later") out.push("🕒 Asked to call later");
   else if (n.result === "unclear") out.push("⚪ Result unclear");
-  if (!no && n.unanswered) out.push(`❓ Not answered: ${esc(n.unanswered)}`);
+  const left = n.unanswered && cleanUnanswered(n.unanswered);
+  if (!no && left) out.push(`❓ Not answered: ${esc(left)}`);
   if (a.summary) out.push(NOTES_MARK, esc(a.summary));
   return out;
 }

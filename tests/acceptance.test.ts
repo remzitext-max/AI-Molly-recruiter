@@ -717,7 +717,7 @@ describe("Call that ended before the agent saved the driver's decision", () => {
       expect(cards[0]).not.toContain("❓");
       expect(cards[1]).toContain("🟢 Interested");
       expect(cards[2]).toContain("⚪ Result unclear");
-      expect(cards[2]).toContain("❓ Not answered: start date, medical card");
+      expect(cards[2]).toContain("❓ Not answered: start date");
       expect(cards[2]).toContain("📝 Notes:\nCrystal offered the OTR solo job.\n• 12 years Class A");
     } finally {
       fetchSpy.mockRestore();
