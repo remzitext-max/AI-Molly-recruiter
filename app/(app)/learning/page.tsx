@@ -50,7 +50,7 @@ export default async function Learning({ searchParams }: { searchParams: Promise
   const orgId = orgs.some((o) => o.id === sp.org) ? sp.org! : owner.orgId;
   const report = await db.learningReport.findFirst({ where: { orgId }, orderBy: { createdAt: "desc" }, include: { suggestions: { orderBy: { createdAt: "asc" } } } });
   const open = await db.learningSuggestion.findMany({ where: { orgId, status: "OPEN" }, orderBy: { createdAt: "desc" }, take: 20 });
-  const decided = await db.learningSuggestion.findMany({ where: { orgId, status: { not: "OPEN" } }, orderBy: { decidedAt: "desc" }, take: 10 });
+  const decided = await db.learningSuggestion.findMany({ where: { orgId, status: { not: "OPEN" } }, orderBy: { decidedAt: "desc" }, take: 40 });
   const questions = (await openQuestionGroups(orgId)).slice(0, 30);
   const st = report?.stats as LearningStats | undefined;
   return (
@@ -116,7 +116,7 @@ export default async function Learning({ searchParams }: { searchParams: Promise
       </Card>
       {decided.length > 0 && (
         <Card title="Decided">
-          <ul className="small">{decided.map((s) => <li key={s.id}>{s.status === "ACCEPTED" ? "✅" : "✖️"} {s.title} <span className="muted">({fmt(s.decidedAt)})</span></li>)}</ul>
+          <ul className="small">{decided.map((s) => <li key={s.id}>{s.status === "ACCEPTED" ? "✅" : "✖️"} {s.title} <span className="muted">({fmt(s.decidedAt)})</span>{s.status === "ACCEPTED" && s.proposed && <details><summary className="muted">Accepted text{s.field ? ` (${s.field})` : ""}</summary><p className="accepted-text" data-field={s.field ?? ""} style={{ whiteSpace: "pre-wrap" }}>{s.proposed}</p></details>}</li>)}</ul>
         </Card>
       )}
     </>
