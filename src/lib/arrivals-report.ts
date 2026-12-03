@@ -4,7 +4,7 @@ import { DateTime } from "luxon";
 import { config } from "./config";
 import { enqueue } from "./jobs/queue";
 import { arrivedLeads, arrivedNotHired, loadArrivals, monthlyArrivals } from "./arrivals";
-import { sendTelegram, telegramConfigured } from "./telegram";
+import { sendOwnerTelegram, sendTelegram, telegramConfigured } from "./telegram";
 
 const ZONE = "America/Chicago";
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -76,8 +76,8 @@ export const peopleOf = (name: string) => Math.max(1, name.split(/\s+and\s+|\/|&
 
 /**
  * The week's arrivals (Saturday..Friday, US Central): how many drivers arrived at the office and
- * how many of them were our leads, per team and per recruiter (the lead's board tab). Sent every
- * Friday when the shift ends (Remzi, 2026-12-03).
+ * how many of them were our leads, per team and per recruiter (the lead's board tab). Sent to the
+ * owner's own Telegram every Friday when the shift ends (Remzi, 2026-12-03).
  */
 export async function buildWeeklyArrivals(now = DateTime.now().setZone(ZONE)): Promise<string> {
   const a = await loadArrivals(now);
@@ -104,10 +104,9 @@ export async function buildWeeklyArrivals(now = DateTime.now().setZone(ZONE)): P
 }
 const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
 
+/** Only to Remzi's own Telegram, never a group (Remzi, 2026-12-03). */
 export async function sendWeeklyArrivals() {
-  if (!telegramConfigured()) return { sent: false };
-  await sendTelegram(await buildWeeklyArrivals());
-  return { sent: true };
+  return { sent: await sendOwnerTelegram(await buildWeeklyArrivals()) };
 }
 
 /** Called by the worker every minute: queues the week's arrivals on Friday 6 PM US Central (end of shift). */

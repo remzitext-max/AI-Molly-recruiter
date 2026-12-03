@@ -229,6 +229,8 @@ model SystemSetting {
   /// One line per recruiter sheet tab: "Ben = @username". No @username: the card says "Before processed by Ben".
   recruiterTelegram          String    @default("")
   recruiterTransfer          String    @default("")
+  /// Telegram chat id of the owner (a private chat with the bot): the weekly arrivals report goes only there.
+  ownerTelegramChatId        String    @default("")
   /// Fit score rules (see src/lib/fit-score.ts); empty = the company's published requirements.
   fitRules                   Json?
   aiDisclosure               String    @default("Hi, this is the AI recruiting assistant for {company}, calling on behalf of our recruiting team.")

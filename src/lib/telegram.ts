@@ -127,6 +127,20 @@ export async function sendTelegram(text: string, leadId?: string) {
   await postToGroup("sendMessage", { text, parse_mode: "HTML", disable_web_page_preview: "true" }, leadId);
 }
 
+/** A private message to the owner only (Settings: your own chat id). False when no chat id is set. */
+export async function sendOwnerTelegram(text: string): Promise<boolean> {
+  const token = config.telegram.botToken;
+  const chatId = (await getSettings()).ownerTelegramChatId.trim();
+  if (!token || !chatId) return false;
+  const res = await providerFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true }),
+  });
+  const j = (await res.json()) as { ok: boolean; description?: string };
+  if (!j.ok) throw new Error(`Telegram owner message failed: ${j.description ?? res.status}`);
+  return true;
+}
+
 /** A message about a whole team (not one driver) to that team's group. */
 export async function sendTeamTelegram(orgId: string, text: string) {
   await postToGroup("sendMessage", { text, parse_mode: "HTML", disable_web_page_preview: "true" }, undefined, undefined, orgId);
