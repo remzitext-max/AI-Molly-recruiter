@@ -1,10 +1,12 @@
 // Telegram bot helper.
 //   docker compose exec web npx tsx scripts/telegram-setup.ts          -> checks the bot token and lists chats that wrote to the bot (their chat IDs)
 //   docker compose exec web npx tsx scripts/telegram-setup.ts test     -> sends a test message to TELEGRAM_CHAT_ID
+//   docker compose exec web npx tsx scripts/telegram-setup.ts week     -> sends this week's office arrivals to your own chat id (Settings)
 //   docker compose exec web npx tsx scripts/telegram-setup.ts last     -> sends the card for the most recent answered real call
 import { config } from "../src/lib/config";
 import { db } from "../src/lib/db";
 import { buildCallReport, sendTelegram } from "../src/lib/telegram";
+import { sendWeeklyArrivals } from "../src/lib/arrivals-report";
 
 type Update = { message?: { chat: { id: number; type: string; title?: string; first_name?: string; username?: string } } };
 
@@ -27,6 +29,11 @@ async function main() {
     for (const u of updates) if (u.message) chats.set(u.message.chat.id, `${u.message.chat.type} ${u.message.chat.title ?? u.message.chat.first_name ?? ""} ${u.message.chat.username ? "@" + u.message.chat.username : ""}`.trim());
     if (!chats.size) console.log(`No chats yet. Open Telegram, send any message to @${me.username} (or add it to a group and write there), then run this again.`);
     for (const [id, who] of chats) console.log(`TELEGRAM_CHAT_ID=${id}   (${who})`);
+    return;
+  }
+  if (mode === "week") {
+    const r = await sendWeeklyArrivals();
+    console.log(r.sent ? "Weekly arrivals sent to your own chat." : "Not sent: put your own chat id in Settings first.");
     return;
   }
   if (!config.telegram.chatId) throw new Error("TELEGRAM_CHAT_ID is not set in .env");
