@@ -40,6 +40,7 @@ export type JobType =
   | "notify.telegram-stuck"
   | "notify.telegram-arrivals"
   | "notify.telegram-arrivals-month"
+  | "notify.telegram-arrivals-week"
   | "maintenance.backfill-applied";
 
 export async function enqueue(

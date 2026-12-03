@@ -70,3 +70,50 @@ export async function scheduleMonthlyArrivals(now = new Date()) {
   if (t.day !== 1 || t.hour !== 9) return;
   await enqueue("notify.telegram-arrivals-month", {}, { idempotencyKey: `arrivals-month:${t.toISODate()}`, maxAttempts: 3 });
 }
+
+/** People on an arrivals row: a team pair ("A and B", "A / B") is 2 drivers. */
+export const peopleOf = (name: string) => Math.max(1, name.split(/\s+and\s+|\/|&/i).map((s) => s.trim()).filter(Boolean).length);
+
+/**
+ * The week's arrivals (Saturday..Friday, US Central): how many drivers arrived at the office and
+ * how many of them were our leads, per team and per recruiter (the lead's board tab). Sent every
+ * Friday when the shift ends (Remzi, 2026-12-03).
+ */
+export async function buildWeeklyArrivals(now = DateTime.now().setZone(ZONE)): Promise<string> {
+  const a = await loadArrivals(now);
+  if ("error" in a) throw new Error(`Arrivals sheet: ${a.error}`);
+  const end = now.startOf("day"), start = end.minus({ days: (end.weekday + 1) % 7 });
+  const from = start.toISODate()!, to = end.toISODate()!;
+  const arrived = a.bookings.filter((b) => /ARRIV/.test(b.status) && b.day >= from && b.day <= to);
+  const total = arrived.reduce((n, b) => n + peopleOf(b.name), 0);
+  const leads = await arrivedLeads(a.bookings, from, to, a.extra);
+  const fromLeads = leads.reduce((n, d) => n + peopleOf(d.name), 0);
+  const byTeam = new Map<string, Map<string, number>>();
+  for (const d of leads) {
+    const t = byTeam.get(d.team) ?? byTeam.set(d.team, new Map()).get(d.team)!;
+    t.set(d.tab, (t.get(d.tab) ?? 0) + peopleOf(d.name));
+  }
+  const pct = total ? Math.round((fromLeads / total) * 100) : 0;
+  const lines = [`📦 Week ${start.toFormat("MMM d")} – ${end.toFormat("MMM d")}: office arrivals`, "",
+    `Arrived: <b>${total}</b>`, `From leads: <b>${fromLeads}</b> (${pct}%)`];
+  for (const [team, tabs] of [...byTeam].sort((x, y) => sum(y[1]) - sum(x[1]))) {
+    lines.push("", `<b>${esc(team)}: ${sum(tabs)}</b>`);
+    for (const [tab, n] of [...tabs].sort((x, y) => y[1] - x[1])) lines.push(`• ${esc(tab)}: ${n}`);
+  }
+  return lines.join("\n");
+}
+const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+
+export async function sendWeeklyArrivals() {
+  if (!telegramConfigured()) return { sent: false };
+  await sendTelegram(await buildWeeklyArrivals());
+  return { sent: true };
+}
+
+/** Called by the worker every minute: queues the week's arrivals on Friday 6 PM US Central (end of shift). */
+export async function scheduleWeeklyArrivals(now = new Date()) {
+  if (config.mode !== "live") return;
+  const t = DateTime.fromJSDate(now, { zone: ZONE });
+  if (t.weekday !== 5 || t.hour !== 18) return;
+  await enqueue("notify.telegram-arrivals-week", {}, { idempotencyKey: `arrivals-week:${t.toISODate()}`, maxAttempts: 3 });
+}
