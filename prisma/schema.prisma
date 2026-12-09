@@ -825,6 +825,8 @@ model DriverCheck {
   eContactAt    DateTime?
   /// When the recruiter answered "PSP to app done?" (every PSP company is on the NE application).
   pspAppAt      DateTime?
+  /// When the recruiter answered "Can he drive more or he is legal driver?".
+  milesAt       DateTime?
   /// Safety's reply to the card (Approved / Need / Declined), kept to compare with the bot's flags.
   safetyReply   String?
   createdAt     DateTime @default(now())

@@ -291,7 +291,6 @@ const DECLINE: [RegExp, string][] = [
   [/\b(dui|dwi|owi|ovi|driving under the influence|driving while (intoxicated|impaired)|intoxicat)/i, "DUI"],
   // Drug and alcohol program: a Clearinghouse "prohibited" CDL downgrade (NC GS 20-17.4(l)), a refused or positive test, SAP.
   [/\b(alcohol|drugs?\b|controlled substance|clearinghouse|prohibited|refus\w* (to )?(test|submit)|positive (test|result)|\bsap\b|17\.4\s*\(l\))/i, "Drugs and/or alcohol"],
-  [/\bdisqualif|\bcdl disq/i, "CDL disqualification"],
   [/\bcareless\b/i, "Careless driving"],
   [/\breckless\b/i, "Reckless driving"],
 ];
@@ -524,7 +523,9 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
     ...bullets("ℹ️ Notes", notes),
     ...(missing.length ? ["", `<i>⏳ The bot checks the ${missing.join(" and ")} when posted (file name with the driver's last name).</i>`] : []),
   ];
-  const questions = openQuestions(c);
+  const miles = milesCheck(card.miles);
+  if (miles === "exact") msg.push("", `<b>✏️ Can drive "${esc(card.miles ?? "")}": please change it to exact numbers</b>`);
+  const questions = [...openQuestions(c), ...(miles === "ask" && !c.milesAt ? [MILES_QUESTION] : [])];
   if (questions.length) msg.push("", `<b>${questions.join("\n")}</b>`);
   const sentIds = await replyTo(c.chatId, c.cardMessageId, msg.join("\n").trim());
   await db.driverCheck.update({
@@ -568,7 +569,11 @@ export async function handleGroupMessage(m: TgMessage, now = new Date()) {
     await enqueue("driver-check.run", { checkId: c.id }, { runAt: new Date(now.getTime() + 60_000), idempotencyKey: `driver-check:${c.id}:card`, maxAttempts: 2 });
   }
   // The recruiter answers the bot's "E contact added to NE?".
-  if (text && !m.from?.is_bot && (await eContactAnswer(chatId, m, text, now))) return;
+  if (text && !m.from?.is_bot) {
+    const miles = await milesAnswer(chatId, m, text, now);
+    const asked = await eContactAnswer(chatId, m, text, now);
+    if (miles || asked) return;
+  }
   // Safety's answer to a card is kept, to compare it later with what the bot flagged.
   if (m.reply_to_message && text && SAFETY_WORDS.test(text) && !m.from?.is_bot) {
     const who = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ");
@@ -581,6 +586,33 @@ const PSP_APP = /\bpsp\b/i;
 const DONE = /\b(added|add|done|yes|ready|bor|qo'?sh)/i;
 const NOT = /\b(not|no|yo'?q)\b/i;
 const YES = /^\s*(yes|yeah|yep|yup|y|ha|xa|added|done|ok|okay|da|bor|both|ikkalasi)\b/i;
+/** "Can drive": 3000-3500 a week or less -> ask whether he can drive more; "4000+" or a range -> ask for an exact number. */
+export function milesCheck(v: string | undefined): "ask" | "exact" | null {
+  if (!v) return null;
+  const nums = (v.replace(/(\d),(\d{3})/g, "$1$2").match(/\d{3,5}/g) ?? []).map(Number);
+  if (!nums.length) return null;
+  if (Math.max(...nums) <= 3500) return "ask";
+  if (/\+|more|over|plus/i.test(v) || nums.length > 1) return "exact";
+  return null;
+}
+const MILES_QUESTION = "❓ Can he drive more or he is legal driver?";
+
+/** The recruiter's answer to the miles question: "more" -> ask for the exact number, "legal" -> noted. */
+async function milesAnswer(chatId: string, m: TgMessage, text: string, now: Date): Promise<boolean> {
+  const more = /\bmore\b|ko'?proq|\bdrive more\b/i.test(text), legal = /\blegal\b/i.test(text);
+  if (!more && !legal) return false;
+  const replyId = m.reply_to_message?.message_id;
+  // Without a reply to the bot, only plain words about the miles count ("need more proof" is not an answer).
+  if (!replyId && !/drive more|legal driver|\blegal\b/i.test(text)) return false;
+  const recent = await db.driverCheck.findMany({ where: { chatId, milesAt: null, photosChecked: true, createdAt: { gte: new Date(now.getTime() - 3 * 864e5) } }, orderBy: { createdAt: "desc" } });
+  const asked = recent.filter((c) => milesCheck(parseDriverCard(c.cardText).miles) === "ask");
+  const check = replyId ? asked.find((c) => c.cardMessageId === replyId || c.botMessageIds.split(",").includes(String(replyId))) : asked[0];
+  if (!check) return false;
+  await db.driverCheck.update({ where: { id: check.id }, data: { milesAt: now } });
+  await replyTo(chatId, m.message_id, more && !legal ? "✏️ Please change it to exact numbers" : "✅ Noted");
+  return true;
+}
+
 const QUESTION = { e: "❓ E contact added to NE?", p: "❓ PSP to app done?" };
 
 /** The bot's two questions still open for a card. */

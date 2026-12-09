@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { assess, checkCard, declines, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
+import { assess, checkCard, declines, milesCheck, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
 
 const CARD = `👨‍💼Recruiter: Daniel
 🤠Driver type: Solo
@@ -31,6 +31,14 @@ describe("driver card", () => {
     expect(lastName(f.name)).toBe("mobley");
     expect(lastName("Takhai Mobley")).toBe("mobley");
     expect(isDriverCard("Steve approved")).toBe(false);
+  });
+  it("can drive", () => {
+    expect(milesCheck("4500")).toBe(null);
+    expect(milesCheck("3000-3500")).toBe("ask");
+    expect(milesCheck("3,500 miles")).toBe("ask");
+    expect(milesCheck("4000+")).toBe("exact");
+    expect(milesCheck("4000-4500")).toBe("exact");
+    expect(milesCheck("")).toBe(null);
   });
   it("experience in years", () => {
     expect(experienceYears("3 YEARS")).toBe(3);
@@ -116,7 +124,7 @@ describe("MVR and PSP", () => {
     // Mobley: Steve declined "drugs and/or alcohol" for this MVR line.
     const m3 = { ...mvr, suspensions: [{ date: "2024-10-24", what: "CDL DISQ GS20-17.4(L) MINIMUM 30 DA" }, { date: "2024-10-24", what: "CDL DISQUALIFICATION GS20-17.4(L)" }] };
     expect(declines([m3]).map((d) => d.label)).toEqual(["Drugs and/or alcohol", "Drugs and/or alcohol"]);
-    expect(declines([{ ...mvr, suspensions: [{ date: "2025-01-01", what: "CDL DISQUALIFICATION MAJOR OFFENSE" }] }]).map((d) => d.label)).toEqual(["CDL disqualification"]);
+    expect(declines([{ ...mvr, suspensions: [{ date: "2025-01-01", what: "CDL DISQUALIFICATION MAJOR OFFENSE" }] }])).toEqual([]); // any other disqualification: not an automatic decline (Remzi)
   });
   it("mismatches and blockers", () => {
     const other = { ...mvr, name: "JOHN SMITH", nrn: "999999", violations: [{ date: "2025-01-01", what: "DUI", moving: true }] };
