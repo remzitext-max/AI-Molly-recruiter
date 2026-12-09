@@ -231,6 +231,12 @@ model SystemSetting {
   recruiterTransfer          String    @default("")
   /// Telegram chat id of the owner (a private chat with the bot): the weekly arrivals report goes only there.
   ownerTelegramChatId        String    @default("")
+  /// Telegram groups (chat ids, comma separated) where the bot pre-checks driver cards for Safety.
+  driverCheckChatIds         String    @default("")
+  /// Next Telegram getUpdates offset (the worker reads the groups the bot is in).
+  telegramUpdateOffset       Int       @default(0)
+  /// Groups the bot has seen, one "chat id = title" per line, newest first.
+  telegramSeenChats          String    @default("")
   /// Fit score rules (see src/lib/fit-score.ts); empty = the company's published requirements.
   fitRules                   Json?
   aiDisclosure               String    @default("Hi, this is the AI recruiting assistant for {company}, calling on behalf of our recruiting team.")
@@ -781,4 +787,39 @@ model LearningSuggestion {
   createdAt   DateTime       @default(now())
 
   @@index([orgId, status])
+}
+
+/// A photo or PDF posted in a driver-check group: only Telegram's file id, never the file.
+model TelegramMedia {
+  id           String   @id @default(cuid())
+  chatId       String
+  messageId    Int
+  mediaGroupId String?
+  kind         String
+  fileId       String
+  fileName     String?
+  caption      String?
+  createdAt    DateTime @default(now())
+
+  @@unique([chatId, messageId])
+  @@index([chatId, mediaGroupId])
+}
+
+/// A driver card a recruiter posted in a driver-check group, and what the bot already checked.
+model DriverCheck {
+  id            String   @id @default(cuid())
+  chatId        String
+  cardMessageId Int
+  mediaGroupId  String?
+  driverName    String?
+  cardText      String
+  photosChecked Boolean  @default(false)
+  /// TelegramMedia ids of the PDFs already read, comma separated.
+  pdfsChecked   String   @default("")
+  /// Safety's reply to the card (Approved / Need / Declined), kept to compare with the bot's flags.
+  safetyReply   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([chatId, cardMessageId])
 }

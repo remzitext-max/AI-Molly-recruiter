@@ -39,6 +39,7 @@ export type JobType =
   | "learning.weekly"
   | "notify.telegram-stuck"
   | "notify.telegram-arrivals"
+  | "driver-check.run"
   | "notify.telegram-arrivals-month"
   | "notify.telegram-arrivals-week"
   | "maintenance.backfill-applied";

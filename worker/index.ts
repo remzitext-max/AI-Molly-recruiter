@@ -15,6 +15,7 @@ import { scheduleMetaSync } from "../src/lib/meta";
 import { scheduleHiringSync } from "../src/lib/hiring";
 import { scheduleLearningReports } from "../src/lib/learning";
 import { scheduleStuckReports } from "../src/lib/stuck-report";
+import { pollTelegramUpdates } from "../src/lib/driver-check";
 import { scheduleArrivalsReport, scheduleMonthlyArrivals, scheduleWeeklyArrivals } from "../src/lib/arrivals-report";
 
 const workerId = `${os.hostname()}:${process.pid}`;
@@ -37,6 +38,7 @@ async function main() {
   let lastMaint = Date.now();
   let lastSheetCheck = 0;
   let lastFastSheetCheck = 0;
+  let lastTelegramPoll = 0;
   while (!stopping) {
     try {
       const jobs = await claimJobs(workerId, 5);
@@ -44,6 +46,8 @@ async function main() {
       if (Date.now() - lastMaint > 60 * 60 * 1000) { await scheduleMaintenance(); lastMaint = Date.now(); }
       if (Date.now() - lastFastSheetCheck > SHEET_FAST_POLL_MS) { await scheduleSheetPoll(); lastFastSheetCheck = Date.now(); }
       if (Date.now() - lastSheetCheck > 60 * 1000) { await scheduleInboundSmsPoll(); await scheduleReengageScan(); await scheduleReviveScan(); await scheduleMetaSync(); await scheduleHiringSync(); await scheduleLearningReports(); await scheduleStuckReports(); await scheduleArrivalsReport(); await scheduleMonthlyArrivals(); await scheduleWeeklyArrivals(); lastSheetCheck = Date.now(); }
+      // Driver cards posted in the Settings groups (driver check bot).
+      if (config.mode === "live" && Date.now() - lastTelegramPoll > 10_000) { lastTelegramPoll = Date.now(); await pollTelegramUpdates().catch((e) => log.error("telegram poll failed", { error: (e as Error).message })); }
       if (!jobs.length) await new Promise((r) => setTimeout(r, 1000));
     } catch (e) {
       log.error("worker loop error", { error: (e as Error).message });

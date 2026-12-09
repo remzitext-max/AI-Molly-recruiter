@@ -22,6 +22,7 @@ import { runLearningReport } from "../learning";
 import { sendStuckReport } from "../stuck-report";
 import { sendArrivalsReport, sendMonthlyArrivals, sendWeeklyArrivals } from "../arrivals-report";
 import { backfillApplied } from "../applied-backfill";
+import { runDriverCheck } from "../driver-check";
 
 export const handlers: Record<string, JobHandler> = {
   "lead.attempt-call": attemptCallJob,
@@ -118,6 +119,7 @@ export const handlers: Record<string, JobHandler> = {
   "notify.telegram-arrivals": async () => { await sendArrivalsReport(); },
   "notify.telegram-arrivals-month": async () => { await sendMonthlyArrivals(); },
   "notify.telegram-arrivals-week": async () => { await sendWeeklyArrivals(); },
+  "driver-check.run": async (job) => { await runDriverCheck((job.payload as { checkId: string }).checkId); },
   "notify.telegram-stuck": async (job) => { await sendStuckReport((job.payload as { orgId: string }).orgId); },
   "notify.telegram-ad-lead": async (job) => {
     await sendNewAdLeadToTelegram((job.payload as { leadId: string }).leadId);
