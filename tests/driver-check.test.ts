@@ -162,9 +162,7 @@ describe("group flow", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].reply_parameters.message_id).toBe(12);
     expect(sent[0].text).toMatch(/Driver check: Mobley, Takhai A/);
-    expect(sent[0].text).toMatch(/not a Safety decision/);
-    expect(sent[0].text).toMatch(/Card is missing: Ready date/);
-    expect(sent[0].text).toMatch(/CDL class A NC, valid to 2029-09-18/);
+    expect(sent[0].text).not.toMatch(/not a Safety decision|Card is missing|Looks fine|Before tagging Safety/);
     expect(sent[0].text).toMatch(/PSP/);
     await runDriverCheck(check.id, NOW); // nothing new: no message
     expect(sent).toHaveLength(1);

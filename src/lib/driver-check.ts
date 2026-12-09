@@ -327,14 +327,14 @@ export function assess(card: CardFields, photos: PhotoDoc[], reports: Report[], 
   if (mvr?.otherLicenses.length) flags.push(`MVR: other licenses listed (${mvr.otherLicenses.join(", ")}): run an MVR for each, only one may be active`);
   const age = photos.map((d) => d.age).find((a) => a != null);
   if (age != null && age < 23) block(`age ${age}`);
-  for (const r of reports) for (const s of r.suspensions.filter((s) => within3y(s.date, now))) { flags.push(`${r.kind}: suspension/disqualification ${s.date ?? ""} ${s.what}`.trim()); block("suspension in 3 years"); }
+  for (const r of reports) for (const s of r.suspensions.filter((s) => within3y(s.date, now))) { (r.kind === "PSP" ? pspLines : mvrLines).push(`${s.date ?? "date?"} · ${s.what} · suspension / disqualification`); block("suspension in 3 years"); }
 
   // Violations, with when and what.
   const mv = (mvr?.violations ?? []).filter((v) => within3y(v.date, now));
   for (const v of mv) mvrLines.push(`${v.date ?? "date?"} · ${v.what} · ${v.moving ? "moving" : "non-moving"}`);
   const pv = (psp?.inspectionViolations ?? []).filter((v) => within3y(v.date, now));
   for (const v of pv) pspLines.push(`${v.date ?? "date?"} · ${v.what} · ${v.moving ? "moving" : "non-moving"}${v.oos ? " · OUT OF SERVICE" : ""}`);
-  if (mvr && !mv.length) mvrLines.push("No violations in the last 3 years");
+  if (mvr && !mvrLines.length && !mv.length) mvrLines.push("No violations in the last 3 years");
   if (psp && !pv.length) pspLines.push("No inspection violations in the last 3 years");
   const all = [...mv, ...pv];
   if (all.some((v) => BLOCKER.test(v.what))) block("DUI / drug or alcohol");
@@ -422,6 +422,9 @@ export async function pdfText(data: Buffer): Promise<string> {
 
 const bullets = (title: string, lines: string[]) => (lines.length ? ["", `<b>${title}</b>`, ...lines.map((l) => `• ${esc(l)}`)] : []);
 
+/** The same-driver and medical card lines ("CDL and MVR not matching", "Med card matches with MVR"). */
+export const matchLines = (lines: string[]) => lines.filter((l) => / not matching$|^Med card matches with MVR$/.test(l));
+
 /** Reads what is new for one card and answers it in the group. */
 export async function runDriverCheck(checkId: string, now = new Date()) {
   const c = await db.driverCheck.findUnique({ where: { id: checkId } });
@@ -477,21 +480,14 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
   const missing = ["MVR", "PSP"].filter((k) => !reports.some((r) => r.kind === k));
   const msg = [
     `<b>🔎 Driver check: ${esc(name)}</b>${card.type ? ` (${esc(card.type)})` : ""}`,
-    "<i>Bot check, not a Safety decision. Safety approves or declines.</i>",
     ...(hasReports ? ["", `<b>📊 Can get approval: ~${a.chance}%</b>`] : []),
-    ...bullets("⚠️ Check before tagging Safety", [...new Set([...(c.photosChecked ? [] : cardLines.flags), ...photoLines.flags, ...a.flags])]),
-    ...bullets("✅ Looks fine", [...new Set([...(c.photosChecked ? [] : cardLines.ok), ...photoLines.ok, ...a.ok])]),
+    // Remzi wants only the matching lines from the checks, the rest of the flags stay out.
+    ...matchLines([...a.flags, ...a.ok]).map((l) => `• ${esc(l)}`),
     ...bullets("🚛 Experience (PSP)", a.experience),
     ...bullets("📄 MVR violations (3 years)", a.mvr),
     ...bullets("📄 PSP inspection violations (3 years)", a.psp),
     ...bullets("📨 PEVs to (PSP carriers, last 3 years; each must be on the NE application)", a.carriers),
     ...bullets("ℹ️ Notes", notes),
-    ...(!c.photosChecked ? bullets("📋 Before tagging Safety", [
-      "Driver added to the approval list",
-      "NE application with signed releases, before any MVR or PSP is pulled",
-      "MVR and PSP for every license of the last 3 years, Clearinghouse query",
-      "PEVs sent to every employer of the last 3 years",
-    ]) : []),
     ...(missing.length ? ["", `<i>⏳ The bot checks the ${missing.join(" and ")} when posted (file name with the driver's last name).</i>`] : []),
   ];
   const questions = openQuestions(c);
