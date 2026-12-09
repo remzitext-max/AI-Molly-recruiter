@@ -95,8 +95,7 @@ describe("MVR and PSP", () => {
     expect(sameName("MOBLEY, TAKHAI", "JOHN MOBLEY")).toBe(false);
     expect(pspExperience(psp.carriers)).toBeCloseTo(1.66, 1);
     const a = assess(parseDriverCard(CARD), photos, [mvr, psp], NOW);
-    expect(a.names).toEqual(["Same name on Card, CDL, Medical card, MVR, PSP"]);
-    expect(a.ok).toContain("Medical card National Registry number matches the MVR (1234567890)");
+    expect(a.ok).toContain("Med card matches with MVR");
     expect(a.mvr).toEqual(["2025-04-02 · SPEEDING 9 MPH OVER · moving", "2024-01-05 · EXPIRED REGISTRATION · non-moving"]);
     expect(a.psp).toEqual(["2026-02-03 · 395.8 Log violation · non-moving"]);
     expect(a.experience[0]).toBe("Approximately 1.7 years verifiable by PSP inspections (card says 3 YEARS)");
@@ -109,8 +108,8 @@ describe("MVR and PSP", () => {
     const other = { ...mvr, name: "JOHN SMITH", nrn: "999999", violations: [{ date: "2025-01-01", what: "DUI", moving: true }] };
     const a = assess(parseDriverCard(CARD), photos, [other, psp], NOW);
     expect(a.flags).toEqual(expect.arrayContaining([
-      "Name on the CDL (TAKHAI A MOBLEY) does not match the MVR (JOHN SMITH)",
-      "Medical card National Registry number 1234567890 does not match the MVR (999999)",
+      "CDL and MVR not matching",
+      "Med card and MVR not matching",
     ]));
     expect(a.chance).toBe(5);
     expect(a.why).toContain("very low: DUI / drug or alcohol");
@@ -142,7 +141,7 @@ describe("group flow", () => {
       const u = String(url);
       if (u.includes("/getFile")) return new Response(JSON.stringify({ result: { file_path: u.includes("pdf") ? "d/x.pdf" : "p/x.jpg" } }));
       if (u.includes("/file/bot")) return new Response(u.endsWith(".pdf") ? pdf : Buffer.from("jpg"));
-      if (u.includes("sendMessage")) { sent.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ ok: true })); }
+      if (u.includes("sendMessage")) { sent.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ ok: true, result: { message_id: 900 + sent.length } })); }
       if (u.includes("telnyx")) {
         const body = String(init?.body);
         const content = body.includes("image_url")
@@ -173,9 +172,20 @@ describe("group flow", () => {
     expect(await db.job.count({ where: { type: "driver-check.run" } })).toBe(2);
     await runDriverCheck(check.id, NOW);
     expect(sent).toHaveLength(2);
-    expect(sent[1].text).toMatch(/Can get approval: about \d+%/);
+    expect(sent[1].text).toMatch(/Can get approval: ~\d+%<\/b>\n/);
+    expect(sent[1].text).not.toMatch(/Steve's past|Same driver/);
+    expect(sent[1].text).toMatch(/E contact added to NE\?/);
     expect(sent[1].text).toMatch(/Approximately 3\.5 years verifiable by PSP/);
     expect(sent[1].text).toMatch(/ABC TRANSPORT LLC/);
+    // A "yes" that answers nothing of the bot's is ignored; a "yes" replying to the bot's question is the answer.
+    await handleGroupMessage({ message_id: 15, chat, from: { first_name: "Dan" }, text: "yes" }, NOW);
+    expect(sent).toHaveLength(2);
+    await handleGroupMessage({ message_id: 16, chat, from: { first_name: "Dan" }, text: "yes", reply_to_message: { message_id: 902, from: { is_bot: true } } }, NOW);
+    expect(sent).toHaveLength(3);
+    expect(sent[2].text).toBe("✅ g2g to checking with Steve");
+    expect(sent[2].reply_parameters.message_id).toBe(16);
+    await handleGroupMessage({ message_id: 17, chat, from: { first_name: "Dan" }, text: "E contact added" }, NOW);
+    expect(sent).toHaveLength(3); // already answered
     await handleGroupMessage({ message_id: 14, chat, from: { first_name: "Steve" }, text: "Approved, bring him", reply_to_message: { message_id: 12 } }, NOW);
     expect((await db.driverCheck.findFirstOrThrow()).safetyReply).toBe("Steve: Approved, bring him");
     vi.unstubAllGlobals();

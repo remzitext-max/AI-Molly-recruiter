@@ -306,19 +306,17 @@ export function assess(card: CardFields, photos: PhotoDoc[], reports: Report[], 
   const known = sources.filter((s): s is [string, string] => !!s[1]);
   const ref = known.find(([k]) => k === "MVR") ?? known.find(([k]) => k === "CDL") ?? known[0];
   const differ = ref ? known.filter(([k, n]) => k !== ref[0] && !sameName(ref[1], n)) : [];
-  if (differ.length) for (const [k, n] of differ) flags.push(`Name on the ${k} (${n}) does not match the ${ref![0]} (${ref![1]})`);
-  else if (known.length > 1) names.push(`Same name on ${known.map(([k]) => k).join(", ")}`);
-  for (const k of ["CDL", "Medical card", "MVR", "PSP"]) {
-    const posted = k === "MVR" ? !!mvr : k === "PSP" ? !!psp : true;
-    if (!known.some(([s]) => s === k)) names.push(`${k}: ${posted ? "name not readable, compare by hand" : "not posted yet"}`);
-  }
+  for (const [k] of differ) flags.push(`${k} and ${ref![0]} not matching`);
 
   // Medical card vs the MVR.
-  if (med?.nrn && mvr?.nrn) {
-    if (med.nrn === mvr.nrn) ok.push(`Medical card National Registry number matches the MVR (${med.nrn})`);
-    else flags.push(`Medical card National Registry number ${med.nrn} does not match the MVR (${mvr.nrn})`);
-  } else if (mvr) notesPush(ok, flags, med?.nrn, mvr.nrn);
-  if (mvr?.medExpires && med?.expires && mvr.medExpires !== med.expires) flags.push(`MVR medical expiration ${mvr.medExpires} does not match the medical card (${med.expires})`);
+  // The medical examiner's National Registry number, and the expiration date, on the card photo and on the MVR.
+  if (med && mvr) {
+    const nrnDiffers = !!(med.nrn && mvr.nrn && med.nrn !== mvr.nrn);
+    const dateDiffers = !!(med.expires && mvr.medExpires && med.expires !== mvr.medExpires);
+    const compared = !!(med.nrn && mvr.nrn) || !!(med.expires && mvr.medExpires);
+    if (nrnDiffers || dateDiffers) flags.push("Med card and MVR not matching");
+    else if (compared) ok.push("Med card matches with MVR");
+  }
   if (mvr?.medStatus && /not|non|uncert|expired/i.test(mvr.medStatus)) { flags.push(`MVR: medical status ${mvr.medStatus}`); block("MVR medical not certified"); }
 
   // License.
@@ -378,11 +376,6 @@ export function assess(card: CardFields, photos: PhotoDoc[], reports: Report[], 
   return { flags, ok, chance, why, names, experience, mvr: mvrLines, psp: pspLines, carriers: [...new Set(pev)] };
 }
 
-function notesPush(ok: string[], flags: string[], medNrn: string | null | undefined, mvrNrn: string | null) {
-  if (!medNrn && !mvrNrn) return;
-  flags.push(`National Registry number: ${medNrn ? "not on the MVR" : "not readable on the medical card photo"}, compare by hand`);
-}
-
 // ---------- Telegram ----------
 
 async function tgFile(fileId: string): Promise<Buffer> {
@@ -395,7 +388,8 @@ async function tgFile(fileId: string): Promise<Buffer> {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-async function replyTo(chatId: string, messageId: number, html: string) {
+async function replyTo(chatId: string, messageId: number, html: string): Promise<number[]> {
+  const ids: number[] = [];
   const chunks: string[] = [];
   let cur = "";
   for (const line of html.split("\n")) {
@@ -404,11 +398,14 @@ async function replyTo(chatId: string, messageId: number, html: string) {
   }
   if (cur) chunks.push(cur);
   for (const text of chunks) {
-    await providerFetch(tgApi("sendMessage"), {
+    const res = await providerFetch(tgApi("sendMessage"), {
       method: "POST", headers: { "Content-Type": "application/json" }, timeoutMs: 20_000,
       body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true, reply_parameters: { message_id: messageId, allow_sending_without_reply: true } }),
     });
+    const id = ((await res.json().catch(() => null)) as { result?: { message_id?: number } } | null)?.result?.message_id;
+    if (id) ids.push(id);
   }
+  return ids;
 }
 
 export async function pdfText(data: Buffer): Promise<string> {
@@ -481,8 +478,7 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
   const msg = [
     `<b>🔎 Driver check: ${esc(name)}</b>${card.type ? ` (${esc(card.type)})` : ""}`,
     "<i>Bot check, not a Safety decision. Safety approves or declines.</i>",
-    ...(hasReports ? ["", `<b>📊 Can get approval: about ${a.chance}%</b> <i>(bot estimate; ${BASE}% of Steve's past decisions were approvals)</i>`, ...a.why.map((w) => `   ${esc(w)}`)] : []),
-    ...bullets("🪪 Same driver?", a.names),
+    ...(hasReports ? ["", `<b>📊 Can get approval: ~${a.chance}%</b>`] : []),
     ...bullets("⚠️ Check before tagging Safety", [...new Set([...(c.photosChecked ? [] : cardLines.flags), ...photoLines.flags, ...a.flags])]),
     ...bullets("✅ Looks fine", [...new Set([...(c.photosChecked ? [] : cardLines.ok), ...photoLines.ok, ...a.ok])]),
     ...bullets("🚛 Experience (PSP)", a.experience),
@@ -498,10 +494,11 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
     ]) : []),
     ...(missing.length ? ["", `<i>⏳ The bot checks the ${missing.join(" and ")} when posted (file name with the driver's last name).</i>`] : []),
   ];
-  await replyTo(c.chatId, c.cardMessageId, msg.join("\n").trim());
+  if (!c.eContactAt) msg.push("", "<b>❓ E contact added to NE?</b>");
+  const sentIds = await replyTo(c.chatId, c.cardMessageId, msg.join("\n").trim());
   await db.driverCheck.update({
     where: { id: c.id },
-    data: { photosChecked: true, pdfsChecked: [...done, ...pdfs.map((p) => p.id)].join(","), photoData: photos as unknown as Prisma.InputJsonValue, reportData: reports as unknown as Prisma.InputJsonValue },
+    data: { botMessageIds: [...c.botMessageIds.split(",").filter(Boolean), ...sentIds].join(","), photosChecked: true, pdfsChecked: [...done, ...pdfs.map((p) => p.id)].join(","), photoData: photos as unknown as Prisma.InputJsonValue, reportData: reports as unknown as Prisma.InputJsonValue },
   });
 }
 
@@ -539,11 +536,34 @@ export async function handleGroupMessage(m: TgMessage, now = new Date()) {
     });
     await enqueue("driver-check.run", { checkId: c.id }, { runAt: new Date(now.getTime() + 60_000), idempotencyKey: `driver-check:${c.id}:card`, maxAttempts: 2 });
   }
+  // The recruiter answers the bot's "E contact added to NE?".
+  if (text && !m.from?.is_bot && (await eContactAnswer(chatId, m, text, now))) return;
   // Safety's answer to a card is kept, to compare it later with what the bot flagged.
   if (m.reply_to_message && text && SAFETY_WORDS.test(text) && !m.from?.is_bot) {
     const who = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ");
     await db.driverCheck.updateMany({ where: { chatId, cardMessageId: m.reply_to_message.message_id }, data: { safetyReply: `${who}: ${text}`.slice(0, 500) } });
   }
+}
+
+const E_CONTACT = /\b(e\.?\s*-?\s*contacts?|emergency\s+contacts?)\b/i;
+const YES = /^\s*(yes|yeah|yep|yup|y|ha|xa|added|done|ok|okay|da|bor)\b/i;
+
+/** "E contact added" (or a plain "yes" replying to the bot) -> "g2g to checking with Steve". */
+async function eContactAnswer(chatId: string, m: TgMessage, text: string, now: Date): Promise<boolean> {
+  const mentions = E_CONTACT.test(text) && /\b(added|add|done|yes|bor|qo'?sh)/i.test(text) && !/\b(not|no|yo'?q)\b/i.test(text);
+  const replyId = m.reply_to_message?.message_id;
+  let check = null;
+  if (replyId) {
+    const recent = await db.driverCheck.findMany({ where: { chatId, eContactAt: null, createdAt: { gte: new Date(now.getTime() - 7 * 864e5) } } });
+    check = recent.find((c) => c.cardMessageId === replyId || c.botMessageIds.split(",").includes(String(replyId))) ?? null;
+    if (check && !(mentions || (YES.test(text) && check.botMessageIds.split(",").includes(String(replyId))))) check = null;
+  } else if (mentions) {
+    check = await db.driverCheck.findFirst({ where: { chatId, eContactAt: null, photosChecked: true, createdAt: { gte: new Date(now.getTime() - 864e5) } }, orderBy: { createdAt: "desc" } });
+  }
+  if (!check) return false;
+  await db.driverCheck.update({ where: { id: check.id }, data: { eContactAt: now } });
+  await replyTo(chatId, m.message_id, "✅ g2g to checking with Steve");
+  return true;
 }
 
 let lastPrune = 0;

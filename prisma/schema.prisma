@@ -819,6 +819,10 @@ model DriverCheck {
   /// What the bot read on the photos (no birth date, no license number) and in the MVR / PSP.
   photoData     Json?
   reportData    Json?
+  /// The bot's own replies to the card (Telegram message ids, comma separated).
+  botMessageIds String   @default("")
+  /// When the recruiter answered "E contact added to NE?".
+  eContactAt    DateTime?
   /// Safety's reply to the card (Approved / Need / Declined), kept to compare with the bot's flags.
   safetyReply   String?
   createdAt     DateTime @default(now())

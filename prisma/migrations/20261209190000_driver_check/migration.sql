@@ -28,6 +28,8 @@ CREATE TABLE "DriverCheck" (
     "pdfsChecked" TEXT NOT NULL DEFAULT '',
     "photoData" JSONB,
     "reportData" JSONB,
+    "botMessageIds" TEXT NOT NULL DEFAULT '',
+    "eContactAt" TIMESTAMP(3),
     "safetyReply" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
