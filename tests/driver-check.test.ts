@@ -32,6 +32,16 @@ describe("driver card", () => {
     expect(lastName("Takhai Mobley")).toBe("mobley");
     expect(isDriverCard("Steve approved")).toBe(false);
   });
+  it("reads Steve's minimum card", () => {
+    const t = "Name: ALBERTO CARDENAS MACHADO\nPhone: +1 (502) 240-4457\nEmail: a@b.com\nPayment Type: Per Mile\nCPM: 0,85$\nIn Cab: yes\nMiles Per Day: 800-900\nLegal Status: Green Card\nResidence type: Home\nLaanguage: English\nHome Address: 89824 COLLIER LN LOUISVILLE, KY 40219\nCannot drive states:  NYC, Jersey city";
+    const f = parseDriverCard(t);
+    expect(isDriverCard(t)).toBe(true);
+    expect(f).toMatchObject({ name: "ALBERTO CARDENAS MACHADO", auth: "Green Card", milesDay: "800-900", payment: "Per Mile", nationality: "English" });
+    expect(f.miles).toBeUndefined();
+    expect(milesCheck(f.miles)).toBe(null);
+    expect(lastName(f.name)).toBe("machado");
+    expect(isDriverCard("Name: John\nOK")).toBe(false);
+  });
   it("can drive", () => {
     expect(milesCheck("4500")).toBe(null);
     expect(milesCheck("3000-3500")).toBe("ask");

@@ -25,7 +25,7 @@ const tgApi = (method: string) => `https://api.telegram.org/bot${config.telegram
 // ---------- card text ----------
 
 export type CardFields = Partial<Record<
-  "recruiter" | "type" | "name" | "nationality" | "auth" | "state" | "cdlState" | "cdlType" | "homeTime" | "experience" | "amazon" | "payment" | "miles" | "night" | "english" | "ready" | "note" | "phone",
+  "recruiter" | "type" | "name" | "nationality" | "auth" | "state" | "cdlState" | "cdlType" | "homeTime" | "experience" | "amazon" | "payment" | "miles" | "night" | "english" | "ready" | "note" | "phone" | "milesDay",
   string
 >>;
 
@@ -33,9 +33,9 @@ export type CardFields = Partial<Record<
 const LABELS: [RegExp, keyof CardFields][] = [
   [/recruiter/, "recruiter"],
   [/drivertype/, "type"],
-  [/drivername/, "name"],
-  [/nationality|language/, "nationality"],
-  [/greencard|workauth|citizen/, "auth"],
+  [/drivername|^(full)?name$/, "name"],
+  [/nationality|la+ng?uage/, "nationality"],
+  [/greencard|workauth|citizen|legal/, "auth"],
   [/cdlstate/, "cdlState"],
   [/cdltype|domicil/, "cdlType"],
   [/^state$/, "state"],
@@ -43,6 +43,8 @@ const LABELS: [RegExp, keyof CardFields][] = [
   [/amazon/, "amazon"],
   [/experience/, "experience"],
   [/payment|pay$/, "payment"],
+  // Steve's card format has "Miles Per Day": a daily number, never the weekly "Can drive".
+  [/perday|daily/, "milesDay"],
   [/candrive|miles/, "miles"],
   [/night/, "night"],
   [/english/, "english"],
@@ -67,7 +69,9 @@ export function parseDriverCard(text: string): CardFields {
 
 export function isDriverCard(text: string): boolean {
   const f = parseDriverCard(text);
-  return "name" in f && ("recruiter" in f || "cdlState" in f || "experience" in f);
+  // Recruiters' card (Recruiter / CDL state / Experience) or Steve's minimum card
+  // (Name, Phone, Payment Type, Miles Per Day, Legal Status...).
+  return "name" in f && ("recruiter" in f || "cdlState" in f || "experience" in f || "milesDay" in f || ("phone" in f && ("payment" in f || "auth" in f)));
 }
 
 /** "3 YEARS", "2.5 yrs", "1 year 6 months", "18 months" -> years; null when no number. */
@@ -566,6 +570,8 @@ export async function handleGroupMessage(m: TgMessage, now = new Date()) {
       create: { chatId, cardMessageId: m.message_id, mediaGroupId: m.media_group_id, driverName: f.name?.slice(0, 120) || null, cardText: text.slice(0, 4000) },
     });
     await enqueue("driver-check.run", { checkId: c.id }, { runAt: new Date(now.getTime() + 60_000), idempotencyKey: `driver-check:${c.id}:card`, maxAttempts: 2 });
+    // A card is never an answer to the bot ("Legal Status: Green Card" is not "he is legal").
+    return;
   }
   // The recruiter answers the bot's "E contact added to NE?".
   if (text && !m.from?.is_bot) {
