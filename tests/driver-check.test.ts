@@ -180,12 +180,17 @@ describe("group flow", () => {
     // A "yes" that answers nothing of the bot's is ignored; a "yes" replying to the bot's question is the answer.
     await handleGroupMessage({ message_id: 15, chat, from: { first_name: "Dan" }, text: "yes" }, NOW);
     expect(sent).toHaveLength(2);
-    await handleGroupMessage({ message_id: 16, chat, from: { first_name: "Dan" }, text: "yes", reply_to_message: { message_id: 902, from: { is_bot: true } } }, NOW);
+    expect(sent[1].text).toMatch(/PSP to app done\?/);
+    // One answered: the bot asks the other; both answered: g2g.
+    await handleGroupMessage({ message_id: 16, chat, from: { first_name: "Dan" }, text: "E contact added" }, NOW);
     expect(sent).toHaveLength(3);
-    expect(sent[2].text).toBe("✅ g2g to checking with Steve");
-    expect(sent[2].reply_parameters.message_id).toBe(16);
-    await handleGroupMessage({ message_id: 17, chat, from: { first_name: "Dan" }, text: "E contact added" }, NOW);
-    expect(sent).toHaveLength(3); // already answered
+    expect(sent[2].text).toBe("✅ Noted\n<b>❓ PSP to app done?</b>");
+    await handleGroupMessage({ message_id: 17, chat, from: { first_name: "Dan" }, text: "yes", reply_to_message: { message_id: 903, from: { is_bot: true } } }, NOW);
+    expect(sent).toHaveLength(4);
+    expect(sent[3].text).toBe("✅ g2g to checking with Steve");
+    expect(sent[3].reply_parameters.message_id).toBe(17);
+    await handleGroupMessage({ message_id: 18, chat, from: { first_name: "Dan" }, text: "PSP to app done" }, NOW);
+    expect(sent).toHaveLength(4); // already answered
     await handleGroupMessage({ message_id: 14, chat, from: { first_name: "Steve" }, text: "Approved, bring him", reply_to_message: { message_id: 12 } }, NOW);
     expect((await db.driverCheck.findFirstOrThrow()).safetyReply).toBe("Steve: Approved, bring him");
     vi.unstubAllGlobals();

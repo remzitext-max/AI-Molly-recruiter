@@ -494,7 +494,8 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
     ]) : []),
     ...(missing.length ? ["", `<i>⏳ The bot checks the ${missing.join(" and ")} when posted (file name with the driver's last name).</i>`] : []),
   ];
-  if (!c.eContactAt) msg.push("", "<b>❓ E contact added to NE?</b>");
+  const questions = openQuestions(c);
+  if (questions.length) msg.push("", `<b>${questions.join("\n")}</b>`);
   const sentIds = await replyTo(c.chatId, c.cardMessageId, msg.join("\n").trim());
   await db.driverCheck.update({
     where: { id: c.id },
@@ -546,23 +547,34 @@ export async function handleGroupMessage(m: TgMessage, now = new Date()) {
 }
 
 const E_CONTACT = /\b(e\.?\s*-?\s*contacts?|emergency\s+contacts?)\b/i;
-const YES = /^\s*(yes|yeah|yep|yup|y|ha|xa|added|done|ok|okay|da|bor)\b/i;
+const PSP_APP = /\bpsp\b/i;
+const DONE = /\b(added|add|done|yes|ready|bor|qo'?sh)/i;
+const NOT = /\b(not|no|yo'?q)\b/i;
+const YES = /^\s*(yes|yeah|yep|yup|y|ha|xa|added|done|ok|okay|da|bor|both|ikkalasi)\b/i;
+const QUESTION = { e: "❓ E contact added to NE?", p: "❓ PSP to app done?" };
 
-/** "E contact added" (or a plain "yes" replying to the bot) -> "g2g to checking with Steve". */
+/** The bot's two questions still open for a card. */
+export const openQuestions = (c: { eContactAt: Date | null; pspAppAt: Date | null }) => [...(c.eContactAt ? [] : [QUESTION.e]), ...(c.pspAppAt ? [] : [QUESTION.p])];
+
+/** "E contact added" / "PSP to app done" (or a plain "yes" replying to the bot, = both) -> once both are done, "g2g to checking with Steve". */
 async function eContactAnswer(chatId: string, m: TgMessage, text: string, now: Date): Promise<boolean> {
-  const mentions = E_CONTACT.test(text) && /\b(added|add|done|yes|bor|qo'?sh)/i.test(text) && !/\b(not|no|yo'?q)\b/i.test(text);
+  const ok = !NOT.test(text) && DONE.test(text);
+  let e = ok && E_CONTACT.test(text), p = ok && PSP_APP.test(text);
   const replyId = m.reply_to_message?.message_id;
+  const open = { OR: [{ eContactAt: null }, { pspAppAt: null }] };
   let check = null;
   if (replyId) {
-    const recent = await db.driverCheck.findMany({ where: { chatId, eContactAt: null, createdAt: { gte: new Date(now.getTime() - 7 * 864e5) } } });
+    const recent = await db.driverCheck.findMany({ where: { chatId, ...open, createdAt: { gte: new Date(now.getTime() - 7 * 864e5) } } });
     check = recent.find((c) => c.cardMessageId === replyId || c.botMessageIds.split(",").includes(String(replyId))) ?? null;
-    if (check && !(mentions || (YES.test(text) && check.botMessageIds.split(",").includes(String(replyId))))) check = null;
-  } else if (mentions) {
-    check = await db.driverCheck.findFirst({ where: { chatId, eContactAt: null, photosChecked: true, createdAt: { gte: new Date(now.getTime() - 864e5) } }, orderBy: { createdAt: "desc" } });
+    if (check && !e && !p && YES.test(text) && check.botMessageIds.split(",").includes(String(replyId))) e = p = true;
+  } else if (e || p) {
+    check = await db.driverCheck.findFirst({ where: { chatId, ...open, photosChecked: true, createdAt: { gte: new Date(now.getTime() - 864e5) } }, orderBy: { createdAt: "desc" } });
   }
-  if (!check) return false;
-  await db.driverCheck.update({ where: { id: check.id }, data: { eContactAt: now } });
-  await replyTo(chatId, m.message_id, "✅ g2g to checking with Steve");
+  if (!check || (!e && !p)) return false;
+  const updated = await db.driverCheck.update({ where: { id: check.id }, data: { ...(e && !check.eContactAt ? { eContactAt: now } : {}), ...(p && !check.pspAppAt ? { pspAppAt: now } : {}) } });
+  const left = openQuestions(updated);
+  const ids = await replyTo(chatId, m.message_id, left.length ? `✅ Noted\n<b>${left.join("\n")}</b>` : "✅ g2g to checking with Steve");
+  if (left.length) await db.driverCheck.update({ where: { id: check.id }, data: { botMessageIds: [...updated.botMessageIds.split(",").filter(Boolean), ...ids].join(",") } });
   return true;
 }
 

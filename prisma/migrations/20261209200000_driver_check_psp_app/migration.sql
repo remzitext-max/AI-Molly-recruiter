@@ -1,0 +1,1 @@
+ALTER TABLE "DriverCheck" ADD COLUMN "pspAppAt" TIMESTAMP(3);
