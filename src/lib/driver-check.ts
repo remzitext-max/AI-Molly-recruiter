@@ -286,6 +286,29 @@ export function pspExperience(carriers: Report["carriers"]): number {
 export const STEVE_APPROVED = 471, STEVE_DECLINED = 189;
 const BASE = Math.round((100 * STEVE_APPROVED) / (STEVE_APPROVED + STEVE_DECLINED));
 
+/** Violations that mean Safety declines the driver (Remzi): the bot answers only with these. */
+const DECLINE: [RegExp, string][] = [
+  [/\b(dui|dwi|owi|ovi|driving under the influence|driving while (intoxicated|impaired)|intoxicat)/i, "DUI"],
+  // Drug and alcohol program: a Clearinghouse "prohibited" CDL downgrade (NC GS 20-17.4(l)), a refused or positive test, SAP.
+  [/\b(alcohol|drugs?\b|controlled substance|clearinghouse|prohibited|refus\w* (to )?(test|submit)|positive (test|result)|\bsap\b|17\.4\s*\(l\))/i, "Drugs and/or alcohol"],
+  [/\bdisqualif|\bcdl disq/i, "CDL disqualification"],
+  [/\bcareless\b/i, "Careless driving"],
+  [/\breckless\b/i, "Reckless driving"],
+];
+export type Decline = { label: string; kind: string; date: string | null; what: string };
+
+/** Every DUI / careless / reckless line in the MVR and PSP, at any date. */
+export function declines(reports: Report[]): Decline[] {
+  const out: Decline[] = [];
+  for (const r of reports) {
+    for (const v of [...r.violations, ...r.inspectionViolations, ...r.suspensions, ...r.accidents]) {
+      const hit = DECLINE.find(([re]) => re.test(v.what));
+      if (hit) out.push({ label: hit[1], kind: r.kind, date: v.date, what: v.what });
+    }
+  }
+  return out;
+}
+
 export type Assessment = { flags: string[]; ok: string[]; chance: number; why: string[]; names: string[]; experience: string[]; mvr: string[]; psp: string[]; carriers: string[] };
 
 /** Everything the bot knows about one driver: card, photos, MVR, PSP. */
@@ -360,12 +383,11 @@ export function assess(card: CardFields, photos: PhotoDoc[], reports: Report[], 
   // Experience: the card's claim, and what the PSP proves.
   const claimed = experienceYears(card.experience);
   if (claimed !== null && claimed < 2 && !team) block(`card says ${card.experience}, solo needs 2 years`);
-  const carriers = (psp?.carriers ?? []).map((c) => `${c.name}: ${c.inspections ?? "?"} inspection${c.inspections === 1 ? "" : "s"}, ${c.first ?? "?"} to ${c.last ?? "?"}`);
+  const carriers = (psp?.carriers ?? []).map((c) => `${c.name}: ${c.inspections ?? "?"} inspection${c.inspections === 1 ? "" : "s"}, ${c.first && c.first === c.last ? c.first : `${c.first ?? "?"} to ${c.last ?? "?"}`}`);
   experience.push(...carriers);
   if (psp) {
     const yrs = pspExperience(psp.carriers);
     const need = Math.max(0, 2 - yrs);
-    experience.unshift(`Approximately ${yrs.toFixed(1)} years verifiable by PSP inspections${claimed !== null ? ` (card says ${card.experience})` : ""}`);
     if (need > 0 && !team) { experience.push(`Need about ${need.toFixed(1)} more years of proof: PEVs or first and last paystub per company`); minus(10, "experience not fully proven by PSP"); }
   }
   const pev = (psp?.carriers ?? []).filter((c) => within3y(c.last, now)).map((c) => c.name);
@@ -477,6 +499,18 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
   const cardLines = checkCard(card);
   const name = c.driverName || card.name || "driver";
   const hasReports = reports.some((r) => r.kind === "MVR" || r.kind === "PSP");
+  const decl = declines(reports);
+  if (decl.length) {
+    // A DUI, careless or reckless driving: only that, nothing else.
+    const lines = [`<b>❌❌ DECLINED ❌❌</b>`, `<b>${esc(name)}</b>`, ""];
+    for (const d of decl) lines.push(`<b>${esc(d.label)} on ${d.kind}</b>`, `${d.kind === "PSP" ? "Inspection" : "Date"}: ${esc(d.date ?? "date not shown")}`, esc(d.what), "");
+    const sentIds = await replyTo(c.chatId, c.cardMessageId, lines.join("\n").trim());
+    await db.driverCheck.update({
+      where: { id: c.id },
+      data: { botMessageIds: [...c.botMessageIds.split(",").filter(Boolean), ...sentIds].join(","), photosChecked: true, pdfsChecked: [...done, ...pdfs.map((p) => p.id)].join(","), photoData: photos as unknown as Prisma.InputJsonValue, reportData: reports as unknown as Prisma.InputJsonValue, eContactAt: c.eContactAt ?? now, pspAppAt: c.pspAppAt ?? now },
+    });
+    return;
+  }
   const missing = ["MVR", "PSP"].filter((k) => !reports.some((r) => r.kind === k));
   const msg = [
     `<b>🔎 Driver check: ${esc(name)}</b>${card.type ? ` (${esc(card.type)})` : ""}`,

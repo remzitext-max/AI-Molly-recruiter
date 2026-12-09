@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { assess, checkCard, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
+import { assess, checkCard, declines, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
 
 const CARD = `👨‍💼Recruiter: Daniel
 🤠Driver type: Solo
@@ -98,11 +98,25 @@ describe("MVR and PSP", () => {
     expect(a.ok).toContain("Med card matches with MVR");
     expect(a.mvr).toEqual(["2025-04-02 · SPEEDING 9 MPH OVER · moving", "2024-01-05 · EXPIRED REGISTRATION · non-moving"]);
     expect(a.psp).toEqual(["2026-02-03 · 395.8 Log violation · non-moving"]);
-    expect(a.experience[0]).toBe("Approximately 1.7 years verifiable by PSP inspections (card says 3 YEARS)");
+    expect(a.experience[0]).toBe("ABC TRANSPORT LLC: 5 inspections, 2025-02-01 to 2026-10-01");
+    expect(a.experience.join(" ")).not.toMatch(/Approximately/);
     expect(a.experience).toContain("Need about 0.3 more years of proof: PEVs or first and last paystub per company");
     expect(a.carriers).toEqual(["ABC TRANSPORT LLC", "XYZ LLC"]);
     expect(a.chance).toBe(55); // 71 - 5 moving - 10 experience = 56 -> 55
     expect(a.flags).toEqual([]);
+  });
+  it("DUI, careless or reckless driving: a decline at any date", () => {
+    const p2 = { ...psp, inspectionViolations: [{ date: "2025-03-02", what: "392.2C CARELESS DRIVING", moving: true }] };
+    const m2 = { ...mvr, violations: [{ date: "2019-05-01", what: "DWI", moving: true }, { date: "2025-01-01", what: "SPEEDING 9 MPH OVER", moving: true }] };
+    expect(declines([m2, p2])).toEqual([
+      { label: "DUI", kind: "MVR", date: "2019-05-01", what: "DWI" },
+      { label: "Careless driving", kind: "PSP", date: "2025-03-02", what: "392.2C CARELESS DRIVING" },
+    ]);
+    expect(declines([mvr, psp])).toEqual([]);
+    // Mobley: Steve declined "drugs and/or alcohol" for this MVR line.
+    const m3 = { ...mvr, suspensions: [{ date: "2024-10-24", what: "CDL DISQ GS20-17.4(L) MINIMUM 30 DA" }, { date: "2024-10-24", what: "CDL DISQUALIFICATION GS20-17.4(L)" }] };
+    expect(declines([m3]).map((d) => d.label)).toEqual(["Drugs and/or alcohol", "Drugs and/or alcohol"]);
+    expect(declines([{ ...mvr, suspensions: [{ date: "2025-01-01", what: "CDL DISQUALIFICATION MAJOR OFFENSE" }] }]).map((d) => d.label)).toEqual(["CDL disqualification"]);
   });
   it("mismatches and blockers", () => {
     const other = { ...mvr, name: "JOHN SMITH", nrn: "999999", violations: [{ date: "2025-01-01", what: "DUI", moving: true }] };
@@ -173,7 +187,7 @@ describe("group flow", () => {
     expect(sent[1].text).toMatch(/Can get approval: ~\d+%<\/b>\n/);
     expect(sent[1].text).not.toMatch(/Steve's past|Same driver/);
     expect(sent[1].text).toMatch(/E contact added to NE\?/);
-    expect(sent[1].text).toMatch(/Approximately 3\.5 years verifiable by PSP/);
+    expect(sent[1].text).toMatch(/ABC TRANSPORT LLC: 9 inspections, 2023-05-01 to 2026-11-01/);
     expect(sent[1].text).toMatch(/ABC TRANSPORT LLC/);
     // A "yes" that answers nothing of the bot's is ignored; a "yes" replying to the bot's question is the answer.
     await handleGroupMessage({ message_id: 15, chat, from: { first_name: "Dan" }, text: "yes" }, NOW);
