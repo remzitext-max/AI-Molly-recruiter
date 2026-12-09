@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { checkCard, checkPhotos, checkReport, experienceYears, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
+import { assess, checkCard, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
 
 const CARD = `👨‍💼Recruiter: Daniel
 🤠Driver type: Solo
@@ -52,53 +52,68 @@ describe("driver card", () => {
 describe("photos", () => {
   const reply = JSON.stringify({ documents: [
     { doc_type: "CDL", full_name: "TAKHAI A MOBLEY", state: "NC", license_class: "A", expiration_date: "2029-09-18", birth_date: "1997-09-18", restrictions: null },
-    { doc_type: "medical card", full_name: "Takhai Mobley", state: null, license_class: null, expiration_date: "2026-12-20", birth_date: null },
+    { doc_type: "medical card", full_name: "Takhai Mobley", state: null, license_class: null, expiration_date: "2026-12-20", birth_date: null, national_registry_number: "1234-567-890" },
   ] });
-  it("checks CDL, age and medical card, never prints the birth date", () => {
-    const docs = parsePhotoDocs("```json\n" + reply + "\n```");
+  it("checks CDL, age and medical card, keeps the age not the birth date", () => {
+    const docs = parsePhotoDocs("```json\n" + reply + "\n```", NOW);
+    expect(docs[0].age).toBe(29);
+    expect(JSON.stringify(docs)).not.toMatch(/1997/);
+    expect(docs[1].nrn).toBe("1234567890");
     const r = checkPhotos(docs, parseDriverCard(CARD), NOW);
     expect(r.ok).toContain("CDL class A NC, valid to 2029-09-18");
     expect(r.ok).toContain("Age 23+");
     expect(r.flags).toEqual(["Medical card expires 2026-12-20 (in 10 days): renew at least 1 week before"]);
-    expect([...r.flags, ...r.ok].join(" ")).not.toMatch(/1997/);
-    expect(r.medExpires).toBe("2026-12-20");
   });
   it("young driver, class B, no medical card", () => {
-    const docs = parsePhotoDocs(JSON.stringify({ documents: [{ doc_type: "CDL", full_name: "JOHN SMITH", state: "TX", license_class: "B", expiration_date: "2025-01-01", birth_date: "2005-01-01" }] }));
+    const docs = parsePhotoDocs(JSON.stringify({ documents: [{ doc_type: "CDL", full_name: "JOHN SMITH", state: "TX", license_class: "B", expiration_date: "2025-01-01", birth_date: "2005-01-01" }] }), NOW);
     const r = checkPhotos(docs, parseDriverCard(CARD), NOW);
     expect(r.flags).toEqual(expect.arrayContaining([
       "CDL is class B, Safety needs class A", "CDL expired on 2025-01-01", "Card says CDL state NC, the CDL photo is TX",
-      "Name on the CDL (JOHN SMITH) does not match the card", "Driver is 21: Safety needs 23 or older", "No medical card photo found (Safety needs a clear photo)",
+      "Driver is 21: Safety needs 23 or older", "No medical card photo found (Safety needs a clear photo)",
     ]));
   });
 });
 
 describe("MVR and PSP", () => {
-  it("MVR: violations, accident, medical mismatch", () => {
-    const r = parseReport(JSON.stringify({
-      report: "MVR", name: "MOBLEY TAKHAI", license_status: "VALID", license_class: "A", license_state: "NC", other_licenses: ["SC"],
-      medical_status: "CERTIFIED", medical_expiration: "2027-01-05",
-      violations: [{ date: "2025-04-02", description: "SPEEDING 16 MPH OVER" }, { date: "2020-01-01", description: "OLD SPEEDING" }],
-      accidents: [{ date: "2026-03-10", description: "PROPERTY DAMAGE" }], suspensions: [],
-    }))!;
-    const c = checkReport(r, "2026-12-20", NOW);
-    expect(c.ok).toContain("MVR: license VALID, class A NC");
-    expect(c.flags).toEqual(expect.arrayContaining([
-      "MVR: other licenses listed (SC): run an MVR for each, only one may be active",
-      "MVR medical expiration 2027-01-05 does not match the medical card photo (2026-12-20)",
-      "MVR: serious violation 2025-04-02 SPEEDING 16 MPH OVER",
-      "MVR: accident 2026-03-10 PROPERTY DAMAGE: if it could be at fault, get the accident report",
-    ]));
-    expect(c.flags.join(" ")).not.toMatch(/OLD SPEEDING/);
+  const photos = parsePhotoDocs(JSON.stringify({ documents: [
+    { doc_type: "CDL", full_name: "TAKHAI A MOBLEY", state: "NC", license_class: "A", expiration_date: "2029-09-18", birth_date: "1997-09-18" },
+    { doc_type: "medical card", full_name: "TAKHAI MOBLEY", expiration_date: "2027-06-01", national_registry_number: "1234567890" },
+  ] }), NOW);
+  const mvr = parseReport(JSON.stringify({
+    report: "MVR", name: "MOBLEY, TAKHAI ASANTE", license_status: "VALID", license_class: "A", license_state: "NC", other_licenses: [],
+    medical_status: "CERTIFIED", medical_expiration: "2027-06-01", medical_examiner_registry_number: "1234567890",
+    violations: [{ date: "2025-04-02", description: "SPEEDING 9 MPH OVER", moving: true }, { date: "2024-01-05", description: "EXPIRED REGISTRATION", moving: false }, { date: "2020-01-01", description: "OLD SPEEDING", moving: true }],
+    accidents: [], suspensions: [],
+  }))!;
+  const psp = parseReport(JSON.stringify({
+    report: "PSP", name: "TAKHAI MOBLEY", inspections_count: 6, accidents: [],
+    inspection_violations: [{ date: "2026-02-03", description: "395.8 Log violation", moving: false, out_of_service: false }],
+    carriers: [{ name: "ABC TRANSPORT LLC", first_date: "2025-02-01", last_date: "2026-10-01", inspections: 5 }, { name: "XYZ LLC", first_date: "2025-06-01", last_date: "2025-08-01", inspections: 1 }],
+  }))!;
+  it("names match, NR number matches, violations listed, experience from PSP, chance", () => {
+    expect(sameName("MOBLEY, TAKHAI ASANTE", "Takhai A Mobley")).toBe(true);
+    expect(sameName("MOBLEY, TAKHAI", "JOHN MOBLEY")).toBe(false);
+    expect(pspExperience(psp.carriers)).toBeCloseTo(1.66, 1);
+    const a = assess(parseDriverCard(CARD), photos, [mvr, psp], NOW);
+    expect(a.names).toEqual(["Same name on Card, CDL, Medical card, MVR, PSP"]);
+    expect(a.ok).toContain("Medical card National Registry number matches the MVR (1234567890)");
+    expect(a.mvr).toEqual(["2025-04-02 · SPEEDING 9 MPH OVER · moving", "2024-01-05 · EXPIRED REGISTRATION · non-moving"]);
+    expect(a.psp).toEqual(["2026-02-03 · 395.8 Log violation · non-moving"]);
+    expect(a.experience[0]).toBe("Approximately 1.7 years verifiable by PSP inspections (card says 3 YEARS)");
+    expect(a.experience).toContain("Need about 0.3 more years of proof: PEVs or first and last paystub per company");
+    expect(a.carriers).toEqual(["ABC TRANSPORT LLC", "XYZ LLC"]);
+    expect(a.chance).toBe(55); // 71 - 5 moving - 10 experience = 56 -> 55
+    expect(a.flags).toEqual([]);
   });
-  it("PSP: experience span and PEV carriers", () => {
-    const r = parseReport(JSON.stringify({
-      report: "PSP", inspections_count: 6, first_inspection: "2025-02-01", last_inspection: "2026-10-01", driver_oos: 0, accidents: [],
-      carriers: [{ name: "ABC TRANSPORT LLC", first_date: "2025-02-01", last_date: "2026-10-01" }, { name: "OLD CARRIER", first_date: "2019-01-01", last_date: "2020-01-01" }],
-    }))!;
-    const c = checkReport(r, null, NOW);
-    expect(c.flags).toEqual(["PSP: 6 inspections from 2025-02-01 to 2026-10-01 (1.7 years): not enough alone to prove 2 years, add PEVs or first/last paystubs"]);
-    expect(c.carriers).toEqual(["ABC TRANSPORT LLC (2025-02-01 to 2026-10-01)"]);
+  it("mismatches and blockers", () => {
+    const other = { ...mvr, name: "JOHN SMITH", nrn: "999999", violations: [{ date: "2025-01-01", what: "DUI", moving: true }] };
+    const a = assess(parseDriverCard(CARD), photos, [other, psp], NOW);
+    expect(a.flags).toEqual(expect.arrayContaining([
+      "Name on the CDL (TAKHAI A MOBLEY) does not match the MVR (JOHN SMITH)",
+      "Medical card National Registry number 1234567890 does not match the MVR (999999)",
+    ]));
+    expect(a.chance).toBe(5);
+    expect(a.why).toContain("very low: DUI / drug or alcohol");
   });
   it("reads a PDF's text", async () => {
     const doc = await PDFDocument.create();
@@ -132,7 +147,7 @@ describe("group flow", () => {
         const body = String(init?.body);
         const content = body.includes("image_url")
           ? JSON.stringify({ documents: [{ doc_type: "CDL", full_name: "TAKHAI MOBLEY", state: "NC", license_class: "A", expiration_date: "2029-09-18", birth_date: "1997-09-18" }, { doc_type: "medical card", expiration_date: "2027-06-01" }] })
-          : JSON.stringify({ report: "PSP", inspections_count: 9, first_inspection: "2023-05-01", last_inspection: "2026-11-01", driver_oos: 0, carriers: [{ name: "ABC TRANSPORT LLC", first_date: "2023-05-01", last_date: "2026-11-01" }] });
+          : JSON.stringify({ report: "PSP", inspections_count: 9, first_inspection: "2023-05-01", last_inspection: "2026-11-01", driver_oos: 0, carriers: [{ name: "ABC TRANSPORT LLC", first_date: "2023-05-01", last_date: "2026-11-01", inspections: 9 }] });
         return new Response(JSON.stringify({ choices: [{ message: { content } }] }));
       }
       throw new Error(`unexpected ${u}`);
@@ -147,7 +162,7 @@ describe("group flow", () => {
     await runDriverCheck(check.id, NOW);
     expect(sent).toHaveLength(1);
     expect(sent[0].reply_parameters.message_id).toBe(12);
-    expect(sent[0].text).toMatch(/Pre-check: Mobley, Takhai A/);
+    expect(sent[0].text).toMatch(/Driver check: Mobley, Takhai A/);
     expect(sent[0].text).toMatch(/not a Safety decision/);
     expect(sent[0].text).toMatch(/Card is missing: Ready date/);
     expect(sent[0].text).toMatch(/CDL class A NC, valid to 2029-09-18/);
@@ -158,8 +173,8 @@ describe("group flow", () => {
     expect(await db.job.count({ where: { type: "driver-check.run" } })).toBe(2);
     await runDriverCheck(check.id, NOW);
     expect(sent).toHaveLength(2);
-    expect(sent[1].text).toMatch(/MVR \/ PSP check/);
-    expect(sent[1].text).toMatch(/9 inspections from 2023-05-01 to 2026-11-01 \(3\.5 years\)/);
+    expect(sent[1].text).toMatch(/Can get approval: about \d+%/);
+    expect(sent[1].text).toMatch(/Approximately 3\.5 years verifiable by PSP/);
     expect(sent[1].text).toMatch(/ABC TRANSPORT LLC/);
     await handleGroupMessage({ message_id: 14, chat, from: { first_name: "Steve" }, text: "Approved, bring him", reply_to_message: { message_id: 12 } }, NOW);
     expect((await db.driverCheck.findFirstOrThrow()).safetyReply).toBe("Steve: Approved, bring him");

@@ -26,6 +26,8 @@ CREATE TABLE "DriverCheck" (
     "cardText" TEXT NOT NULL,
     "photosChecked" BOOLEAN NOT NULL DEFAULT false,
     "pdfsChecked" TEXT NOT NULL DEFAULT '',
+    "photoData" JSONB,
+    "reportData" JSONB,
     "safetyReply" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,

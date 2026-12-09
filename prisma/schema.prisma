@@ -816,6 +816,9 @@ model DriverCheck {
   photosChecked Boolean  @default(false)
   /// TelegramMedia ids of the PDFs already read, comma separated.
   pdfsChecked   String   @default("")
+  /// What the bot read on the photos (no birth date, no license number) and in the MVR / PSP.
+  photoData     Json?
+  reportData    Json?
   /// Safety's reply to the card (Approved / Need / Declined), kept to compare with the bot's flags.
   safetyReply   String?
   createdAt     DateTime @default(now())
