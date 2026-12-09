@@ -36,8 +36,9 @@ describe("driver card", () => {
     expect(milesCheck("4500")).toBe(null);
     expect(milesCheck("3000-3500")).toBe("ask");
     expect(milesCheck("3,500 miles")).toBe("ask");
-    expect(milesCheck("4000+")).toBe("exact");
-    expect(milesCheck("4000-4500")).toBe("exact");
+    expect(milesCheck("3500+")).toBe(null);
+    expect(milesCheck("4000+")).toBe(null);
+    expect(milesCheck("4000-4500")).toBe(null);
     expect(milesCheck("")).toBe(null);
   });
   it("experience in years", () => {

@@ -524,7 +524,6 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
     ...(missing.length ? ["", `<i>⏳ The bot checks the ${missing.join(" and ")} when posted (file name with the driver's last name).</i>`] : []),
   ];
   const miles = milesCheck(card.miles);
-  if (miles === "exact") msg.push("", `<b>✏️ Can drive "${esc(card.miles ?? "")}": please change it to exact numbers</b>`);
   const questions = [...openQuestions(c), ...(miles === "ask" && !c.milesAt ? [MILES_QUESTION] : [])];
   if (questions.length) msg.push("", `<b>${questions.join("\n")}</b>`);
   const sentIds = await replyTo(c.chatId, c.cardMessageId, msg.join("\n").trim());
@@ -586,18 +585,18 @@ const PSP_APP = /\bpsp\b/i;
 const DONE = /\b(added|add|done|yes|ready|bor|qo'?sh)/i;
 const NOT = /\b(not|no|yo'?q)\b/i;
 const YES = /^\s*(yes|yeah|yep|yup|y|ha|xa|added|done|ok|okay|da|bor|both|ikkalasi)\b/i;
-/** "Can drive": 3000-3500 a week or less -> ask whether he can drive more; "4000+" or a range -> ask for an exact number. */
-export function milesCheck(v: string | undefined): "ask" | "exact" | null {
+/** "Can drive": 3000-3500 a week or less -> ask whether he can drive more ("3500+", "4000+" are fine). */
+export function milesCheck(v: string | undefined): "ask" | null {
   if (!v) return null;
   const nums = (v.replace(/(\d),(\d{3})/g, "$1$2").match(/\d{3,5}/g) ?? []).map(Number);
   if (!nums.length) return null;
-  if (Math.max(...nums) <= 3500) return "ask";
-  if (/\+|more|over|plus/i.test(v) || nums.length > 1) return "exact";
-  return null;
+  // "3500+", "4000+" and more are fine (Remzi).
+  if (/\+|more|over|plus/i.test(v)) return null;
+  return Math.max(...nums) <= 3500 ? "ask" : null;
 }
 const MILES_QUESTION = "❓ Can he drive more or he is legal driver?";
 
-/** The recruiter's answer to the miles question: "more" -> ask for the exact number, "legal" -> noted. */
+/** The recruiter's answer to the miles question: "more" -> ask for the exact number, "legal" -> we don't hire legal drivers. */
 async function milesAnswer(chatId: string, m: TgMessage, text: string, now: Date): Promise<boolean> {
   const more = /\bmore\b|ko'?proq|\bdrive more\b/i.test(text), legal = /\blegal\b/i.test(text);
   if (!more && !legal) return false;
@@ -609,7 +608,7 @@ async function milesAnswer(chatId: string, m: TgMessage, text: string, now: Date
   const check = replyId ? asked.find((c) => c.cardMessageId === replyId || c.botMessageIds.split(",").includes(String(replyId))) : asked[0];
   if (!check) return false;
   await db.driverCheck.update({ where: { id: check.id }, data: { milesAt: now } });
-  await replyTo(chatId, m.message_id, more && !legal ? "✏️ Please change it to exact numbers" : "✅ Noted");
+  await replyTo(chatId, m.message_id, legal ? "❌ We don't hire legal drivers" : "✏️ Please change it to exact numbers");
   return true;
 }
 
