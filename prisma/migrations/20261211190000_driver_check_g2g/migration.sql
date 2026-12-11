@@ -1,0 +1,1 @@
+ALTER TABLE "DriverCheck" ADD COLUMN "g2gAt" TIMESTAMP(3);

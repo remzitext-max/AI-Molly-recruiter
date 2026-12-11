@@ -559,10 +559,13 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
   const miles = milesCheck(card.miles);
   const questions = [...openQuestions(c), ...(miles === "ask" && !c.milesAt ? [MILES_QUESTION] : [])];
   if (questions.length) msg.push("", `<b>${questions.join("\n")}</b>`);
+  // Remzi: g2g only after the check, with the MVR and the PSP read and both questions answered.
+  const g2g = !missing.length && !openQuestions(c).length && !c.g2gAt;
+  if (g2g) msg.push("", G2G);
   const sentIds = await replyTo(c.chatId, c.cardMessageId, msg.join("\n").trim());
   await db.driverCheck.update({
     where: { id: c.id },
-    data: { botMessageIds: [...c.botMessageIds.split(",").filter(Boolean), ...sentIds].join(","), photosChecked: true, pdfsChecked: [...done, ...pdfs.map((p) => p.id)].join(","), photoData: photos as unknown as Prisma.InputJsonValue, reportData: reports as unknown as Prisma.InputJsonValue },
+    data: { ...(g2g ? { g2gAt: now } : {}), botMessageIds: [...c.botMessageIds.split(",").filter(Boolean), ...sentIds].join(","), photosChecked: true, pdfsChecked: [...done, ...pdfs.map((p) => p.id)].join(","), photoData: photos as unknown as Prisma.InputJsonValue, reportData: reports as unknown as Prisma.InputJsonValue },
   });
 }
 
@@ -647,6 +650,14 @@ async function milesAnswer(chatId: string, m: TgMessage, text: string, now: Date
   return true;
 }
 
+const G2G = "✅ g2g to checking with Steve";
+
+/** The bot has answered the card with both the MVR and the PSP read. */
+export function checked(c: { photosChecked: boolean; reportData: Prisma.JsonValue | null }): boolean {
+  const kinds = new Set(((c.reportData as { kind?: string }[] | null) ?? []).map((r) => r.kind));
+  return c.photosChecked && kinds.has("MVR") && kinds.has("PSP");
+}
+
 const QUESTION = { e: "❓ E contact added to NE?", p: "❓ PSP to app done?" };
 
 /** The bot's two questions still open for a card. */
@@ -669,8 +680,10 @@ async function eContactAnswer(chatId: string, m: TgMessage, text: string, now: D
   if (!check || (!e && !p)) return false;
   const updated = await db.driverCheck.update({ where: { id: check.id }, data: { ...(e && !check.eContactAt ? { eContactAt: now } : {}), ...(p && !check.pspAppAt ? { pspAppAt: now } : {}) } });
   const left = openQuestions(updated);
-  const ids = await replyTo(chatId, m.message_id, left.length ? `✅ Noted\n<b>${left.join("\n")}</b>` : "✅ g2g to checking with Steve");
-  if (left.length) await db.driverCheck.update({ where: { id: check.id }, data: { botMessageIds: [...updated.botMessageIds.split(",").filter(Boolean), ...ids].join(",") } });
+  const ready = checked(updated) && !updated.g2gAt;
+  const answer = left.length ? `✅ Noted\n<b>${left.join("\n")}</b>` : ready ? G2G : updated.g2gAt ? "✅ Noted" : "✅ Noted\n⏳ g2g after the bot checks the MVR and PSP";
+  const ids = await replyTo(chatId, m.message_id, answer);
+  await db.driverCheck.update({ where: { id: check.id }, data: { ...(!left.length && ready ? { g2gAt: now } : {}), botMessageIds: [...updated.botMessageIds.split(",").filter(Boolean), ...ids].join(",") } });
   return true;
 }
 

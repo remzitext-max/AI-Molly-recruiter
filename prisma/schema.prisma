@@ -829,6 +829,8 @@ model DriverCheck {
   pspAppAt      DateTime?
   /// When the recruiter answered "Can he drive more or he is legal driver?".
   milesAt       DateTime?
+  /// When the bot said "g2g to checking with Steve": only after the check read both the MVR and the PSP.
+  g2gAt         DateTime?
   /// Safety's reply to the card (Approved / Need / Declined), kept to compare with the bot's flags.
   safetyReply   String?
   createdAt     DateTime @default(now())

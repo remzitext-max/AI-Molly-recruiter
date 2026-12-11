@@ -182,16 +182,22 @@ describe("group flow", () => {
     const page = doc.addPage();
     for (let i = 0; i < 12; i++) page.drawText(`FMCSA PSP report line ${i} MOBLEY TAKHAI inspection data and crash history text`, { x: 20, y: 760 - i * 20, size: 10, font });
     const pdf = Buffer.from(await doc.save());
+    const mdoc = await PDFDocument.create();
+    const mfont = await mdoc.embedFont(StandardFonts.Helvetica);
+    const mpage = mdoc.addPage();
+    for (let i = 0; i < 12; i++) mpage.drawText(`MOTOR VEHICLE RECORD line ${i} MOBLEY TAKHAI license status valid class A no violations`, { x: 20, y: 760 - i * 20, size: 10, font: mfont });
+    const mvrPdf = Buffer.from(await mdoc.save());
     const sent: { chat_id: string; text: string; reply_parameters: { message_id: number } }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const u = String(url);
-      if (u.includes("/getFile")) return new Response(JSON.stringify({ result: { file_path: u.includes("pdf") ? "d/x.pdf" : "p/x.jpg" } }));
-      if (u.includes("/file/bot")) return new Response(u.endsWith(".pdf") ? pdf : Buffer.from("jpg"));
+      if (u.includes("/getFile")) return new Response(JSON.stringify({ result: { file_path: u.includes("mvr") ? "d/mvr.pdf" : u.includes("pdf") ? "d/x.pdf" : "p/x.jpg" } }));
+      if (u.includes("/file/bot")) return new Response(u.endsWith("mvr.pdf") ? mvrPdf : u.endsWith(".pdf") ? pdf : Buffer.from("jpg"));
       if (u.includes("sendMessage")) { sent.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ ok: true, result: { message_id: 900 + sent.length } })); }
       if (u.includes("telnyx")) {
         const body = String(init?.body);
         const content = body.includes("image_url")
           ? JSON.stringify({ documents: [{ doc_type: "CDL", full_name: "TAKHAI MOBLEY", state: "NC", license_class: "A", expiration_date: "2029-09-18", birth_date: "1997-09-18" }, { doc_type: "medical card", expiration_date: "2027-06-01" }] })
+          : body.includes("MOTOR VEHICLE") ? JSON.stringify({ report: "MVR", full_name: "TAKHAI MOBLEY", license_status: "VALID", license_class: "A", violations: [] })
           : JSON.stringify({ report: "PSP", inspections_count: 9, first_inspection: "2023-05-01", last_inspection: "2026-11-01", driver_oos: 0, carriers: [{ name: "ABC TRANSPORT LLC", first_date: "2023-05-01", last_date: "2026-11-01", inspections: 9 }] });
         return new Response(JSON.stringify({ choices: [{ message: { content } }] }));
       }
@@ -231,10 +237,18 @@ describe("group flow", () => {
     expect(sent[2].text).toBe("✅ Noted\n<b>❓ PSP to app done?</b>");
     await handleGroupMessage({ message_id: 17, chat, from: { first_name: "Dan" }, text: "yes", reply_to_message: { message_id: 903, from: { is_bot: true } } }, NOW);
     expect(sent).toHaveLength(4);
-    expect(sent[3].text).toBe("✅ g2g to checking with Steve");
+    // Both answered, but no MVR yet: no g2g before the check (Remzi).
+    expect(sent[3].text).toBe("✅ Noted\n⏳ g2g after the bot checks the MVR and PSP");
     expect(sent[3].reply_parameters.message_id).toBe(17);
     await handleGroupMessage({ message_id: 18, chat, from: { first_name: "Dan" }, text: "PSP to app done" }, NOW);
     expect(sent).toHaveLength(4); // already answered
+    // The MVR comes as a reply to the card, with a misspelled name: the check runs and ends with g2g.
+    await handleGroupMessage({ message_id: 19, chat, document: { file_id: "mvr1", file_name: "MVR MOBLY TAKHAI.pdf", mime_type: "application/pdf" }, reply_to_message: { message_id: 12 } }, NOW);
+    await runDriverCheck(check.id, NOW);
+    expect(sent).toHaveLength(5);
+    expect(sent[4].text).toMatch(/✅ g2g to checking with Steve$/);
+    expect(sent[4].text).not.toMatch(/E contact added to NE\?/);
+    expect((await db.driverCheck.findFirstOrThrow()).g2gAt).not.toBeNull();
     await handleGroupMessage({ message_id: 14, chat, from: { first_name: "Steve" }, text: "Approved, bring him", reply_to_message: { message_id: 12 } }, NOW);
     expect((await db.driverCheck.findFirstOrThrow()).safetyReply).toBe("Steve: Approved, bring him");
     vi.unstubAllGlobals();
