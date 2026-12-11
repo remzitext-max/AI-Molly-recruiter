@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { assess, checkCard, declines, milesCheck, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
+import { assess, checkCard, declines, milesCheck, checkPhotos, experienceYears, pspExperience, sameName, isDriverCard, lastName, namesDriver, pdfForCheck, parseDriverCard, parsePhotoDocs, parseReport, pdfText } from "../src/lib/driver-check";
 
 const CARD = `👨‍💼Recruiter: Daniel
 🤠Driver type: Solo
@@ -31,6 +31,19 @@ describe("driver card", () => {
     expect(lastName(f.name)).toBe("mobley");
     expect(lastName("Takhai Mobley")).toBe("mobley");
     expect(isDriverCard("Steve approved")).toBe(false);
+  });
+  it("finds the MVR/PSP for a card", () => {
+    expect(namesDriver("Abdulwahab Sheimo", "MVR ABDULWAHAB SHEIME 12.11.2026")).toBe(true);
+    expect(namesDriver("Abdulwahab Sheimo", "PSP ABDULWAHAB SHEIME.pdf")).toBe(true);
+    expect(namesDriver("Mobley, Takhai A", "MVR, Mobley, Takhai A.pdf")).toBe(true);
+    expect(namesDriver("John Smith", "MVR, Smyth, Jon.pdf")).toBe(true);
+    expect(namesDriver("John Smith", "MVR, Brown, John.pdf")).toBe(false);
+    expect(namesDriver("Abdulwahab Sheimo", "MVR John Brown.pdf")).toBe(false);
+    expect(namesDriver("Ali Khan", "MVR Ali Kan.pdf")).toBe(false);
+    const c = { cardMessageId: 10, botMessageIds: "12,13", driverName: "Abdulwahab Sheimo" };
+    expect(pdfForCheck(c, { replyToId: 10, fileName: "report.pdf", caption: null })).toBe(true);
+    expect(pdfForCheck(c, { replyToId: 13, fileName: "report.pdf", caption: null })).toBe(true);
+    expect(pdfForCheck(c, { replyToId: 99, fileName: "report.pdf", caption: null })).toBe(false);
   });
   it("reads Steve's minimum card", () => {
     const t = "Name: ALBERTO CARDENAS MACHADO\nPhone: +1 (502) 240-4457\nEmail: a@b.com\nPayment Type: Per Mile\nCPM: 0,85$\nIn Cab: yes\nMiles Per Day: 800-900\nLegal Status: Green Card\nResidence type: Home\nLaanguage: English\nHome Address: 89824 COLLIER LN LOUISVILLE, KY 40219\nCannot drive states:  NYC, Jersey city";

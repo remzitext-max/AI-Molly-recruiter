@@ -799,6 +799,8 @@ model TelegramMedia {
   fileId       String
   fileName     String?
   caption      String?
+  /// The message this file replied to (a recruiter often posts the MVR/PSP as a reply to the card).
+  replyToId    Int?
   createdAt    DateTime @default(now())
 
   @@unique([chatId, messageId])

@@ -87,6 +87,36 @@ export function experienceYears(v: string | undefined): number | null {
 }
 
 /** The driver's last name from the card ("Mobley, Takhai A" -> mobley; "Takhai Mobley" -> mobley). */
+const nameTokens = (s: string) => s.toLowerCase().normalize("NFD").replace(/[^a-z' -]/g, " ").split(/[\s-]+/).map((t) => t.replace(/'/g, "")).filter((t) => t.length >= 3);
+function oneEditApart(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 5) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+/** A file name / caption names this driver: the last name (one typo allowed, "SHEIME" for Sheimo), or two of the name's words. */
+export function namesDriver(driverName: string | null | undefined, text: string): boolean {
+  const ln = lastName(driverName);
+  if (!driverName || !ln) return false;
+  const hay = nameTokens(text);
+  const hit = (t: string) => hay.some((h) => oneEditApart(t, h));
+  if (hit(ln)) return true;
+  const words = [...new Set(nameTokens(driverName))];
+  return words.length >= 2 && words.filter(hit).length >= 2;
+}
+
+/** The MVR/PSP belongs to this card: posted as a reply to the card or to the bot's answer, or it names the driver. */
+export function pdfForCheck(c: { cardMessageId: number; botMessageIds: string; driverName: string | null }, m: { replyToId: number | null; fileName: string | null; caption: string | null }): boolean {
+  if (m.replyToId && (m.replyToId === c.cardMessageId || c.botMessageIds.split(",").includes(String(m.replyToId)))) return true;
+  return namesDriver(c.driverName, `${m.fileName ?? ""} ${m.caption ?? ""}`);
+}
+
 export function lastName(name: string | undefined | null): string | null {
   if (!name) return null;
   const n = name.includes(",") ? name.split(",")[0] : name.trim().split(/\s+/).at(-1) ?? "";
@@ -455,12 +485,11 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
   const c = await db.driverCheck.findUnique({ where: { id: checkId } });
   if (!c || !config.telegram.botToken) return;
   const card = parseDriverCard(c.cardText);
-  const ln = lastName(c.driverName);
   const done = new Set(c.pdfsChecked.split(",").filter(Boolean));
-  const pdfs = ln ? (await db.telegramMedia.findMany({
+  const pdfs = (await db.telegramMedia.findMany({
     where: { chatId: c.chatId, kind: "pdf", createdAt: { gte: new Date(c.createdAt.getTime() - 3600e3), lte: new Date(c.createdAt.getTime() + 3 * 864e5) } },
     orderBy: { messageId: "asc" },
-  })).filter((m) => !done.has(m.id) && `${m.fileName ?? ""} ${m.caption ?? ""}`.toLowerCase().includes(ln)) : [];
+  })).filter((m) => !done.has(m.id) && pdfForCheck(c, m));
   if (c.photosChecked && !pdfs.length) return;
 
   const notes: string[] = [];
@@ -557,10 +586,10 @@ export async function handleGroupMessage(m: TgMessage, now = new Date()) {
   }
   const pdf = m.document && (m.document.mime_type === "application/pdf" || /\.pdf$/i.test(m.document.file_name ?? ""));
   if (pdf && m.document) {
-    const media = await db.telegramMedia.upsert({ where: { chatId_messageId: { chatId, messageId: m.message_id } }, update: {}, create: { chatId, messageId: m.message_id, mediaGroupId: m.media_group_id, kind: "pdf", fileId: m.document.file_id, fileName: m.document.file_name?.slice(0, 200), caption: text.slice(0, 2000) || null } });
-    const hay = `${media.fileName ?? ""} ${media.caption ?? ""}`.toLowerCase();
+    const media = await db.telegramMedia.upsert({ where: { chatId_messageId: { chatId, messageId: m.message_id } }, update: {}, create: { chatId, messageId: m.message_id, mediaGroupId: m.media_group_id, kind: "pdf", fileId: m.document.file_id, fileName: m.document.file_name?.slice(0, 200), caption: text.slice(0, 2000) || null, replyToId: m.reply_to_message?.message_id ?? null } });
     const recent = await db.driverCheck.findMany({ where: { chatId, createdAt: { gte: new Date(now.getTime() - 3 * 864e5) } }, orderBy: { createdAt: "desc" } });
-    const c = recent.find((r) => { const ln = lastName(r.driverName); return ln && hay.includes(ln); });
+    // A reply to a card wins over a name that fits several cards.
+    const c = recent.find((r) => media.replyToId && pdfForCheck(r, { ...media, fileName: null, caption: null })) ?? recent.find((r) => pdfForCheck(r, media));
     if (c) await enqueue("driver-check.run", { checkId: c.id }, { runAt: new Date(now.getTime() + 120_000), idempotencyKey: `driver-check:${c.id}:${media.id}`, maxAttempts: 2 });
   }
   if (text && isDriverCard(text) && !m.from?.is_bot) {
