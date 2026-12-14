@@ -370,7 +370,13 @@ export function assess(card: CardFields, photos: PhotoDoc[], reports: Report[], 
     const nrnDiffers = !!(med.nrn && mvr.nrn && med.nrn !== mvr.nrn);
     const dateDiffers = !!(med.expires && mvr.medExpires && med.expires !== mvr.medExpires);
     const compared = !!(med.nrn && mvr.nrn) || !!(med.expires && mvr.medExpires);
-    if (nrnDiffers || dateDiffers) flags.push("Med card and MVR not matching");
+    // Show what differs (card / MVR), so the recruiter can see a misread at a glance.
+    const us = (d: string) => d.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$2/$3/$1");
+    const what = [
+      ...(nrnDiffers ? [`NR number ${med.nrn} / ${mvr.nrn}`] : []),
+      ...(dateDiffers ? [`expires ${us(med.expires!)} / ${us(mvr.medExpires!)}`] : []),
+    ];
+    if (what.length) flags.push(`Med card and MVR not matching (card / MVR: ${what.join(", ")})`);
     else if (compared) ok.push("Med card matches with MVR");
   }
   if (mvr?.medStatus && /not|non|uncert|expired/i.test(mvr.medStatus)) { flags.push(`MVR: medical status ${mvr.medStatus}`); block("MVR medical not certified"); }
@@ -478,7 +484,7 @@ export async function pdfText(data: Buffer): Promise<string> {
 const bullets = (title: string, lines: string[]) => (lines.length ? ["", `<b>${title}</b>`, ...lines.map((l) => `• ${esc(l)}`)] : []);
 
 /** The same-driver and medical card lines ("CDL and MVR not matching", "Med card matches with MVR"). */
-export const matchLines = (lines: string[]) => lines.filter((l) => / not matching$|^Med card matches with MVR$/.test(l));
+export const matchLines = (lines: string[]) => lines.filter((l) => / not matching( \(.*\))?$|^Med card matches with MVR$/.test(l));
 
 /** Reads what is new for one card and answers it in the group. */
 export async function runDriverCheck(checkId: string, now = new Date()) {

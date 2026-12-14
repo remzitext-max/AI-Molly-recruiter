@@ -155,7 +155,7 @@ describe("MVR and PSP", () => {
     const a = assess(parseDriverCard(CARD), photos, [other, psp], NOW);
     expect(a.flags).toEqual(expect.arrayContaining([
       "CDL and MVR not matching",
-      "Med card and MVR not matching",
+      expect.stringMatching(/^Med card and MVR not matching \(card \/ MVR: NR number \d+ \/ 999999/),
     ]));
     expect(a.chance).toBe(5);
     expect(a.why).toContain("very low: DUI / drug or alcohol");
