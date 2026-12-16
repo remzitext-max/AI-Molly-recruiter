@@ -19,7 +19,12 @@ import { providerFetch } from "../adapters/live/http";
 
 const run = promisify(execFile);
 const LLM_URL = "https://api.telnyx.com/v2/ai/openai/chat/completions";
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const model = () => process.env.TELNYX_CHECK_MODEL || process.env.TELNYX_VISION_MODEL || "moonshotai/Kimi-K2.6";
+/** Groq's free tier reads the documents when GROQ_API_KEY is set (Remzi: the bot must not spend Telnyx money). */
+const groqModel = () => process.env.GROQ_CHECK_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct";
+/** Groq takes at most 5 images in one request. */
+export const MAX_PHOTOS = () => (process.env.GROQ_API_KEY ? 5 : 6);
 const tgApi = (method: string) => `https://api.telegram.org/bot${config.telegram.botToken}/${method}`;
 
 // ---------- card text ----------
@@ -153,6 +158,17 @@ export function checkCard(f: CardFields): Lines {
 // ---------- AI reading ----------
 
 async function llm(content: unknown[], maxTokens: number): Promise<string> {
+  const groqKey = process.env.GROQ_API_KEY;
+  if (groqKey) {
+    const res = await providerFetch(GROQ_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${groqKey}`, "Content-Type": "application/json" },
+      timeoutMs: 120_000,
+      body: JSON.stringify({ model: groqModel(), temperature: 0, max_completion_tokens: maxTokens, messages: [{ role: "user", content }] }),
+    });
+    const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    return body.choices?.[0]?.message?.content ?? "";
+  }
   if (!config.telnyx.apiKey) throw new Error("TELNYX_API_KEY not set");
   const res = await providerFetch(LLM_URL, {
     method: "POST",
@@ -495,7 +511,7 @@ export async function runDriverCheck(checkId: string, now = new Date()) {
   if (!c.photosChecked) {
     const media = await db.telegramMedia.findMany({
       where: { chatId: c.chatId, kind: "photo", ...(c.mediaGroupId ? { mediaGroupId: c.mediaGroupId } : { messageId: c.cardMessageId }) },
-      orderBy: { messageId: "asc" }, take: 6,
+      orderBy: { messageId: "asc" }, take: MAX_PHOTOS(),
     });
     if (media.length) {
       try {
